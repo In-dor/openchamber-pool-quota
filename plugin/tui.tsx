@@ -52,6 +52,19 @@ type AisModel = {
   effective_percent: number;
 };
 
+type AgModelUsage = {
+  model: string;
+  requests: number;
+  success_calls?: number;
+  failure_calls?: number;
+  total_tokens: number;
+  cost: number;
+  cache_hit_rate?: number | null;
+  cache_saved_cost?: number;
+};
+
+export type ModelRankView = "hidden" | "24h" | "all";
+
 type Snapshot = {
   generated_at_ms?: number;
   antigravity?: {
@@ -63,6 +76,8 @@ type Snapshot = {
       weighted_cache_hit_rate?: number | null;
       weighted_cache_hit_rate_24h?: number | null;
       total_cache_saved_cost?: number;
+      model_usage?: AgModelUsage[];
+      model_usage_24h?: AgModelUsage[];
     };
     accounts?: Array<{
       id: string;
@@ -293,6 +308,151 @@ function fmtTokens(tokens: number): string {
   }
   if (tokens >= 1e3) return `${Math.round(tokens / 1e3)}K`;
   return String(Math.round(tokens));
+}
+
+function fmtCount(count: number): string {
+  if (!Number.isFinite(count) || count <= 0) return "0";
+  if (count >= 1_000_000) {
+    const m = count / 1_000_000;
+    return m >= 100 ? `${Math.round(m)}M` : `${m.toFixed(1).replace(/\.0$/, "")}M`;
+  }
+  if (count >= 1_000) {
+    const k = count / 1_000;
+    return k >= 100 ? `${Math.round(k)}K` : `${k.toFixed(1).replace(/\.0$/, "")}K`;
+  }
+  return String(Math.round(count));
+}
+
+function charDisplayCols(ch: string): number {
+  const code = ch.codePointAt(0) ?? 0;
+  return (
+    (code >= 0x2e80 && code <= 0x9fff)
+    || (code >= 0xf900 && code <= 0xfaff)
+    || (code >= 0xff00 && code <= 0xffef)
+  ) ? 2 : 1;
+}
+
+function displayCols(text: string): number {
+  let cols = 0;
+  for (const ch of text) cols += charDisplayCols(ch);
+  return cols;
+}
+
+function truncateCols(text: string, maxCols: number): string {
+  if (displayCols(text) <= maxCols) return text;
+  if (maxCols <= 1) return "…".slice(0, maxCols);
+  let out = "";
+  let used = 0;
+  for (const ch of text) {
+    const w = charDisplayCols(ch);
+    if (used + w > maxCols - 1) break;
+    out += ch;
+    used += w;
+  }
+  return `${out}…`;
+}
+
+function padEndCols(text: string, targetCols: number): string {
+  const clipped = truncateCols(text, targetCols);
+  const pad = Math.max(0, targetCols - displayCols(clipped));
+  return clipped + " ".repeat(pad);
+}
+
+function padStartCols(text: string, targetCols: number): string {
+  const pad = Math.max(0, targetCols - displayCols(text));
+  return " ".repeat(pad) + text;
+}
+
+export function getValidModelUsageList(
+  ag: Snapshot["antigravity"] | undefined,
+  mode: "24h" | "all",
+): AgModelUsage[] {
+  const raw = mode === "24h" ? ag?.summary?.model_usage_24h : ag?.summary?.model_usage;
+  if (!Array.isArray(raw) || raw.length === 0) return [];
+  const out: AgModelUsage[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const model = typeof item.model === "string" ? item.model.trim() : "";
+    if (!model || !isFiniteNum(item.requests) || item.requests <= 0) continue;
+    out.push({
+      model,
+      requests: Math.round(item.requests),
+      total_tokens: isFiniteNum(item.total_tokens) && item.total_tokens > 0 ? Math.round(item.total_tokens) : 0,
+      cost: isFiniteNum(item.cost) && item.cost > 0 ? item.cost : 0,
+      ...(isFiniteNum(item.cache_hit_rate) ? { cache_hit_rate: item.cache_hit_rate } : {}),
+      ...(isFiniteNum(item.cache_saved_cost) && item.cache_saved_cost > 0 ? { cache_saved_cost: item.cache_saved_cost } : {}),
+    });
+  }
+  return out;
+}
+
+export function resolveModelRankView(
+  requested: ModelRankView,
+  ag?: Snapshot["antigravity"],
+): ModelRankView {
+  if (requested === "hidden") return "hidden";
+  const has24h = getValidModelUsageList(ag, "24h").length > 0;
+  const hasAll = getValidModelUsageList(ag, "all").length > 0;
+  if (requested === "24h") return has24h ? "24h" : (hasAll ? "all" : "hidden");
+  return hasAll ? "all" : (has24h ? "24h" : "hidden");
+}
+
+export function cycleModelRankView(
+  current: ModelRankView,
+  ag?: Snapshot["antigravity"],
+): ModelRankView {
+  const has24h = getValidModelUsageList(ag, "24h").length > 0;
+  const hasAll = getValidModelUsageList(ag, "all").length > 0;
+  if (!has24h && !hasAll) return "hidden";
+  if (current === "hidden") return has24h ? "24h" : "all";
+  if (current === "24h") return hasAll ? "all" : "hidden";
+  return "hidden";
+}
+
+export function formatModelUsageHeader(
+  mode: "24h" | "all",
+  list: AgModelUsage[],
+): string {
+  const totalReqs = list.reduce((acc, item) => acc + item.requests, 0);
+  const shown = Math.min(5, list.length);
+  const countPart = list.length > shown ? `${shown}/${list.length}款` : `${shown}`;
+  const label = mode === "24h" ? "近24h" : "累计";
+  return `模型调用 Top ${countPart} (${label} · 共${fmtCount(totalReqs)}次)`;
+}
+
+export function formatModelUsageRow(
+  item: AgModelUsage,
+  totalRequests: number,
+  rank: number,
+): string {
+  const prefix = `  ${rank}. `;
+  const reqText = `${fmtCount(item.requests)}次`;
+  const sharePct = totalRequests > 0 ? clampPct((item.requests / totalRequests) * 100) : 0;
+  const shareText = sharePct > 0 && sharePct < 1 ? "<1%" : `${Math.round(sharePct)}%`;
+
+  const metaParts: string[] = [];
+  if (item.total_tokens > 0) metaParts.push(fmtTokens(item.total_tokens));
+  if (item.cost > 0) metaParts.push(fmtCompactUsd(item.cost));
+  if (isFiniteNum(item.cache_hit_rate)) metaParts.push(`缓${Math.round(clampPct(item.cache_hit_rate))}%`);
+
+  const statsStr = `${padStartCols(reqText, 7)} ${shareText.padStart(4, " ")}${metaParts.length > 0 ? ` ${metaParts.join(" ")}` : ""}`;
+  const maxCols = 60;
+  const nameCols = Math.max(12, Math.min(21, maxCols - displayCols(prefix) - 1 - displayCols(statsStr)));
+  const line = `${prefix}${padEndCols(item.model, nameCols)} ${statsStr}`;
+  return displayCols(line) <= maxCols ? line : truncateCols(line, maxCols);
+}
+
+export function formatAisDialogRemText(m: AisModel): string {
+  const usedReq = isFiniteNum(m.used_requests) && m.used_requests > 0 ? Math.round(m.used_requests) : 0;
+  const remReq = Math.max(0, Math.round(m.effective_remaining_requests ?? 0));
+  if (usedReq > 0) {
+    return isRequestsOnlyModel(m)
+      ? `用${usedReq} 剩${remReq}次`
+      : `用${usedReq} 剩${remReq}次/${fmtTokens(m.effective_remaining_tokens)}`;
+  }
+  return isRequestsOnlyModel(m)
+    ? `剩${remReq}次`
+    : `剩${remReq}次/${fmtTokens(m.effective_remaining_tokens)}`;
 }
 
 function fmtCountdown(resetAtMs?: number): string {
@@ -622,6 +782,8 @@ export default Plugin.define({
     };
 
     const QuotaDialog = () => {
+      const [modelRankView, setModelRankView] = createSignal<ModelRankView>("hidden");
+
       const agWindows = createMemo(() => {
         const primary = snapshot()?.antigravity?.accounts?.[0];
         if (!primary) return [];
@@ -630,6 +792,18 @@ export default Plugin.define({
           const ib = WINDOW_ORDER.indexOf(b.key);
           return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
         });
+      });
+
+      const activeModelRankView = createMemo(() => (
+        resolveModelRankView(modelRankView(), snapshot()?.antigravity)
+      ));
+      const activeModelRankSection = createMemo(() => {
+        const mode = activeModelRankView();
+        if (mode === "hidden") return null;
+        const items = getValidModelUsageList(snapshot()?.antigravity, mode);
+        if (items.length === 0) return null;
+        const total = items.reduce((acc, item) => acc + item.requests, 0);
+        return { mode, items, top: items.slice(0, 5), total };
       });
 
       const aisModels = createMemo(() => snapshot()?.aistudio?.models ?? []);
@@ -646,6 +820,26 @@ export default Plugin.define({
             title: "Toggle AIStudio Pool",
             bind: "a",
             run: () => void toggleAis(),
+          },
+          {
+            id: "pool-quota.dialog.cycle-models",
+            title: "Cycle Model Usage Ranking",
+            bind: "m",
+            run: () => {
+              const ag = snapshot()?.antigravity;
+              const cur = activeModelRankView();
+              const next = cycleModelRankView(cur, ag);
+              if (cur === "hidden" && next === "hidden") {
+                context.ui.toast.show({
+                  title: "Pool Quota",
+                  message: "暂无模型调用分布数据",
+                  variant: "info",
+                  duration: 2500,
+                });
+                return;
+              }
+              setModelRankView(next);
+            },
           },
           {
             id: "pool-quota.dialog.refresh",
@@ -673,6 +867,7 @@ export default Plugin.define({
         ],
         bindings: [
           "pool-quota.dialog.toggle-ais",
+          "pool-quota.dialog.cycle-models",
           "pool-quota.dialog.refresh",
           "pool-quota.dialog.setup",
           "pool-quota.dialog.close",
@@ -737,6 +932,23 @@ export default Plugin.define({
                   }}
                 </For>
 
+                <Show when={activeModelRankSection()}>
+                  {(section) => (
+                    <box flexDirection="column" gap={0}>
+                      <text fg={context.theme.text.muted}>
+                        {"\n"}{formatModelUsageHeader(section().mode, section().items)}
+                      </text>
+                      <For each={section().top}>
+                        {(item, idx) => (
+                          <text fg={context.theme.text.base}>
+                            {formatModelUsageRow(item, section().total, idx() + 1)}
+                          </text>
+                        )}
+                      </For>
+                    </box>
+                  )}
+                </Show>
+
                 <Show when={config().showAis}>
                   <box flexDirection="column" gap={0}>
                     <text fg={context.theme.text.muted}>
@@ -749,9 +961,7 @@ export default Plugin.define({
                           ? context.theme.text.feedback.error.base
                           : toneColor(rem);
                         const activeMark = currentModelId() === m.id ? "▸ " : "  ";
-                        const remText = isRequestsOnlyModel(m)
-                          ? `剩${m.effective_remaining_requests}次`
-                          : `剩${m.effective_remaining_requests}次/${fmtTokens(m.effective_remaining_tokens)}`;
+                        const remText = formatAisDialogRemText(m);
                         return (
                           <text fg={context.theme.text.base}>
                             {activeMark}{m.id.padEnd(aisIdColWidth(), " ")}{" "}
@@ -772,7 +982,7 @@ export default Plugin.define({
           </Show>
 
           <text fg={context.theme.text.muted}>
-            [a] 切换AIS号池  [r] 刷新  [s] 配置地址/口令  [Esc] 关闭
+            [a] 切换AIS  [m] 模型  [r] 刷新  [s] 配置  [Esc] 关闭
             {lastUpdated() ? `  · ${new Date(lastUpdated()!).toLocaleTimeString()}` : ""}
           </text>
         </box>

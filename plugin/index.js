@@ -228,6 +228,39 @@ async function fetchSnapshot(cfg, options = {}) {
   return { ok: true, data, fetchedAtMs };
 }
 
+function projectToolModelUsage(list) {
+  if (!Array.isArray(list) || list.length === 0) return null;
+  const out = [];
+  for (const item of list) {
+    if (!item || typeof item !== "object") continue;
+    const model = typeof item.model === "string" ? item.model.trim() : "";
+    if (!model) continue;
+    const requests = typeof item.requests === "number" && Number.isFinite(item.requests) && item.requests > 0
+      ? Math.round(item.requests)
+      : 0;
+    if (requests <= 0) continue;
+    const totalTokens = typeof item.total_tokens === "number" && Number.isFinite(item.total_tokens) && item.total_tokens > 0
+      ? Math.round(item.total_tokens)
+      : 0;
+    const cost = typeof item.cost === "number" && Number.isFinite(item.cost) && item.cost > 0
+      ? item.cost
+      : 0;
+    out.push({
+      model,
+      requests,
+      total_tokens: totalTokens,
+      cost,
+      ...(typeof item.cache_hit_rate === "number" && Number.isFinite(item.cache_hit_rate)
+        ? { cache_hit_rate: clampPct(item.cache_hit_rate) }
+        : {}),
+      ...(typeof item.cache_saved_cost === "number" && Number.isFinite(item.cache_saved_cost) && item.cache_saved_cost > 0
+        ? { cache_saved_cost: item.cache_saved_cost }
+        : {}),
+    });
+  }
+  return out.length > 0 ? out : null;
+}
+
 function summarizeSnapshot(snap, cfg, options = {}) {
   const scope = options.scope || (cfg.showAis ? "all" : "antigravity");
   const includeAg = scope === "all" || scope === "antigravity";
@@ -360,6 +393,8 @@ function summarizeSnapshot(snap, cfg, options = {}) {
     const cacheHitRate = isMulti ? (summaryCacheRate ?? primaryCacheRate) : (primaryCacheRate ?? summaryCacheRate);
     const cacheHitRate24h = isMulti ? (summaryCacheRate24h ?? primaryCacheRate24h) : (primaryCacheRate24h ?? summaryCacheRate24h);
     const cacheSavedCost = isMulti ? (summarySavedCost ?? primarySavedCost) : (primarySavedCost ?? summarySavedCost);
+    const modelUsage24h = includeModels ? projectToolModelUsage(ag.summary?.model_usage_24h) : null;
+    const modelUsage = includeModels ? projectToolModelUsage(ag.summary?.model_usage) : null;
 
     payload.antigravity = {
       online: Boolean(ag.online),
@@ -368,6 +403,8 @@ function summarizeSnapshot(snap, cfg, options = {}) {
       ...(cacheHitRate !== null ? { cache_hit_rate_percent: clampPct(cacheHitRate) } : {}),
       ...(cacheHitRate24h !== null ? { cache_hit_rate_24h_percent: clampPct(cacheHitRate24h) } : {}),
       ...(cacheSavedCost !== null ? { cache_saved_cost_usd: cacheSavedCost } : {}),
+      ...(modelUsage24h ? { model_usage_24h: modelUsage24h } : {}),
+      ...(modelUsage ? { model_usage: modelUsage } : {}),
       windows: agWindows.map((w) => {
         const rem = clampPct(w.remaining_percent);
         const estRem = typeof w.estimated_remaining_percent === "number" && Number.isFinite(w.estimated_remaining_percent)
@@ -414,6 +451,9 @@ function summarizeSnapshot(snap, cfg, options = {}) {
           models: aisModels.map((m) => {
             const limitTokens = Number(m.limit_tokens ?? 0);
             const requestsOnly = !Number.isFinite(limitTokens) || limitTokens <= 0;
+            const usedRequests = typeof m.used_requests === "number" && Number.isFinite(m.used_requests) && m.used_requests > 0
+              ? Math.round(m.used_requests)
+              : 0;
             return {
               id: m.id,
               label: m.label,
@@ -421,6 +461,7 @@ function summarizeSnapshot(snap, cfg, options = {}) {
               available_accounts: m.available_accounts,
               eligible_accounts: m.eligible_accounts,
               effective_percent: clampPct(m.effective_percent),
+              used_requests: usedRequests,
               remaining_requests: m.effective_remaining_requests,
               remaining_tokens: requestsOnly ? null : fmtTokens(m.effective_remaining_tokens),
               used_tokens: fmtTokens(m.used_tokens ?? 0),
@@ -469,7 +510,7 @@ export default {
       editor.add({
         name: "pool_quota",
         description:
-          "Query real-time Antigravity (4 windows: remaining %, optional live burn estimate, current/forecast or previous-cycle reference USD cost, reset countdown, and optional cache hit rate / saved cost) and AIStudio2API (all configured Playground models including Gemini 4, 3.x, and Nano Banana image models: available accounts, remaining requests/tokens or requests-only quota, effective %) quotas from Pool Status Board.",
+          "Query real-time Antigravity (4 windows: remaining %, optional live burn estimate, current/forecast or previous-cycle reference USD cost, reset countdown, optional cache hit rate / saved cost, and optional per-model usage distribution) and AIStudio2API (all configured Playground models including Gemini 4, 3.x, and Nano Banana image models: available accounts, used/remaining requests, remaining tokens or requests-only quota, effective %) quotas from Pool Status Board.",
         input: {
           type: "object",
           properties: {
@@ -480,7 +521,7 @@ export default {
             },
             include_models: {
               type: "boolean",
-              description: "Include all configured AIStudio Playground models (Gemini 4, 3.x, and Nano Banana image models) in the JSON payload (default: true).",
+              description: "Include Antigravity per-model usage distribution (24h & cumulative, when provided by the board) and all configured AIStudio Playground models in the JSON payload (default: true).",
             },
             refresh: {
               type: "boolean",

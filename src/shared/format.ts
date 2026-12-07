@@ -22,6 +22,27 @@ export const formatUsd = (value: number): string => {
   return `$${value.toFixed(2)}`;
 };
 
+export const formatCompactUsd = (value: number): string => {
+  if (!Number.isFinite(value) || value < 0) return '$0';
+  if (value >= 1_000_000) return `$${(value / 1_000_000).toFixed(1)}M`;
+  if (value >= 100_000) return `$${Math.round(value / 1_000)}k`;
+  if (value >= 1_000) return `$${(value / 1_000).toFixed(1)}k`;
+  return formatUsd(value);
+};
+
+export const formatCompactCount = (count: number): string => {
+  if (!Number.isFinite(count) || count <= 0) return '0';
+  if (count >= 1_000_000) {
+    const m = count / 1_000_000;
+    return m >= 100 ? `${Math.round(m)}M` : `${m.toFixed(1).replace(/\.0$/, '')}M`;
+  }
+  if (count >= 1_000) {
+    const k = count / 1_000;
+    return k >= 100 ? `${Math.round(k)}K` : `${k.toFixed(1).replace(/\.0$/, '')}K`;
+  }
+  return String(Math.round(count));
+};
+
 export const formatTokens = (tokens: number): string => {
   if (!Number.isFinite(tokens) || tokens <= 0) return '0';
   if (tokens >= 1_000_000_000) return `${(tokens / 1_000_000_000).toFixed(2)}B`;
@@ -149,13 +170,46 @@ export const estimateMobileTextWidthPx = (text: string): number => {
 
 export const formatAisModelValueLabel = (model: AIStudioModelSummary): string => {
   const acct = `${model.available_accounts}/${model.eligible_accounts}号`;
+  const usedReq = Number.isFinite(model.used_requests) && model.used_requests > 0
+    ? Math.round(model.used_requests)
+    : 0;
   const remReq = `${model.effective_remaining_requests}次`;
   const pct = formatPercent(model.effective_percent);
+  const usedPart = usedReq > 0 ? `用${usedReq} · ` : '';
   if (isRequestsOnlyAisModel(model)) {
-    return `${acct} · ${pct} · 剩${remReq}`;
+    return `${acct} · ${pct} · ${usedPart}剩${remReq}`;
   }
   const remTok = formatTokens(model.effective_remaining_tokens);
-  return `${acct} · ${pct} · 剩${remReq}/${remTok}`;
+  return `${acct} · ${pct} · ${usedPart}剩${remReq}/${remTok}`;
+};
+
+export const formatAisPanelRemText = (
+  model: Pick<
+    AIStudioModelSummary,
+    'used_requests' | 'effective_remaining_requests' | 'limit_tokens' | 'used_tokens' | 'effective_remaining_tokens'
+  >,
+): string => {
+  const usedReq = Number.isFinite(model.used_requests) && model.used_requests > 0
+    ? Math.round(model.used_requests)
+    : 0;
+  const remReq = Math.max(0, Math.round(model.effective_remaining_requests ?? 0));
+  const requestsOnly = isRequestsOnlyAisModel(model);
+
+  if (usedReq > 0) {
+    if (requestsOnly) {
+      return (model.used_tokens ?? 0) > 0
+        ? `用${usedReq} · 剩${remReq}次 · ${formatTokens(model.used_tokens)} tok`
+        : `用${usedReq} · 剩${remReq}次`;
+    }
+    return `用${usedReq} · 剩${remReq}次/${formatTokens(model.effective_remaining_tokens)}`;
+  }
+
+  if (requestsOnly) {
+    return (model.used_tokens ?? 0) > 0
+      ? `剩 ${remReq}次 · 已耗 ${formatTokens(model.used_tokens)} tok`
+      : `剩 ${remReq}次`;
+  }
+  return `剩 ${remReq}次 / ${formatTokens(model.effective_remaining_tokens)}`;
 };
 
 export const formatAisModelCompactValueLabel = (model: AIStudioModelSummary): string | null => {

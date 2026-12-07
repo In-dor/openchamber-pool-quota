@@ -16,6 +16,7 @@ import {
 import {
   clampPercent,
   forecastLabelFor,
+  formatAisPanelRemText,
   formatCountdown,
   formatPercent,
   formatSampleFreshness,
@@ -37,6 +38,7 @@ import type {
   PanelStateResponse,
 } from '../shared/types.ts';
 import { syncHistoryEstimatedPointsFromSnapshot } from './history-sync.ts';
+import { createAgModelUsageUiState, renderAgModelUsageDrawer } from './model-usage.ts';
 import { bindPopTip, createPopTipController, type PopTipController } from './pop-tip.ts';
 import { PANEL_CSS } from './styles.ts';
 import { createPanelVisibilityTracker, type PanelVisibilityTracker } from './visibility.ts';
@@ -282,6 +284,7 @@ let currentRev: string | null = null;
 let lastFetchedAtMs = 0;
 let settingsExpanded = false;
 let aisFullExpanded = false;
+const agModelUsageState = createAgModelUsageUiState();
 let draftUrl = 'http://127.0.0.1:18380';
 let draftPasscode = '';
 let draftDirty = false;
@@ -1596,6 +1599,13 @@ const renderAgCard = (snapshot: PanelBoardSnapshot, disposers: Array<() => void>
   }
   card.appendChild(acctList);
 
+  const modelUsageDrawer = renderAgModelUsageDrawer(ag.summary, agModelUsageState, {
+    onHideTip: () => popTip.hide(),
+  });
+  if (modelUsageDrawer) {
+    card.appendChild(modelUsageDrawer);
+  }
+
   return card;
 };
 
@@ -1649,12 +1659,7 @@ const renderAisModelRow = (model: PanelAIStudioModelSummary, compactFull = false
     ? `可用 ${model.available_accounts}/${model.eligible_accounts} 号 · ${model.cooling_accounts} 冷却`
     : `可用 ${model.available_accounts}/${model.eligible_accounts} 号`;
   sub.appendChild(el('span', 'pq-mono', acctText));
-  const remText = requestsOnly
-    ? ((model.used_tokens ?? 0) > 0
-      ? `剩 ${model.effective_remaining_requests}次 · 已耗 ${formatTokens(model.used_tokens)} tok`
-      : `剩 ${model.effective_remaining_requests}次`)
-    : `剩 ${model.effective_remaining_requests}次 / ${formatTokens(model.effective_remaining_tokens)}`;
-  sub.appendChild(el('span', 'pq-mono', remText));
+  sub.appendChild(el('span', 'pq-mono', formatAisPanelRemText(model)));
   row.appendChild(sub);
 
   return row;

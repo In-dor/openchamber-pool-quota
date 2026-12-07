@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import type {
   AntigravityAccountHistory,
   AntigravityHistoryResponse,
+  AntigravityModelUsage,
   BoardSnapshot,
   PanelAIStudioPool,
   PanelAntigravityAccount,
@@ -11,6 +12,7 @@ import type {
   PanelBoardSnapshot,
   PanelHistoryResponse,
   PanelHistorySeries,
+  PanelModelUsage,
   PanelStateResponse,
   PoolQuotaConfig,
   PublicPoolQuotaConfig,
@@ -78,6 +80,31 @@ const projectAccountHistory = (
   }
 
   return undefined;
+};
+
+const projectModelUsageList = (
+  list: AntigravityModelUsage[] | undefined,
+): PanelModelUsage[] | undefined => {
+  if (!Array.isArray(list) || list.length === 0) return undefined;
+  const out: PanelModelUsage[] = [];
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const model = typeof item.model === 'string' ? item.model.trim() : '';
+    if (!model) continue;
+    const requests = isPositiveFinite(item.requests) ? Math.round(item.requests) : 0;
+    if (requests <= 0) continue;
+    const totalTokens = isPositiveFinite(item.total_tokens) ? Math.round(item.total_tokens) : 0;
+    const cost = isPositiveFinite(item.cost) ? item.cost : 0;
+    out.push({
+      model,
+      requests,
+      total_tokens: totalTokens,
+      cost,
+      ...(isFiniteNumber(item.cache_hit_rate) ? { cache_hit_rate: item.cache_hit_rate } : {}),
+      ...(isPositiveFinite(item.cache_saved_cost) ? { cache_saved_cost: item.cache_saved_cost } : {}),
+    });
+  }
+  return out.length > 0 ? out : undefined;
 };
 
 const sortRecordKeys = (input: Record<string, number> | undefined): Record<string, number> | undefined => {
@@ -162,6 +189,9 @@ export const projectPanelSnapshot = (
     }
     : {};
 
+  const projectedModelUsage = projectModelUsageList(ag?.summary?.model_usage);
+  const projectedModelUsage24h = projectModelUsageList(ag?.summary?.model_usage_24h);
+
   const projectedAis: PanelAIStudioPool = cfg.showAis
     ? {
       online: Boolean(ais?.online),
@@ -210,6 +240,8 @@ export const projectPanelSnapshot = (
         active_accounts: ag?.summary?.active_accounts ?? projectedAccounts.length,
         ...(sortedTiers ? { tier_counts: sortedTiers } : {}),
         ...multiSummaryCache,
+        ...(projectedModelUsage ? { model_usage: projectedModelUsage } : {}),
+        ...(projectedModelUsage24h ? { model_usage_24h: projectedModelUsage24h } : {}),
       },
       accounts: projectedAccounts,
     },

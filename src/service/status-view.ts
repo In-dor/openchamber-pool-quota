@@ -234,11 +234,15 @@ export const buildStatusView = (
       for (const model of picked.slice(0, maxAisRows)) {
         const rem = clampPercent(model.effective_percent);
         const tone = model.available_accounts === 0 ? 'error' : toneForRemaining(rem);
+        const usedReq = Number.isFinite(model.used_requests) && model.used_requests > 0
+          ? Math.round(model.used_requests)
+          : 0;
+        const usedPrefix = usedReq > 0 ? `用${usedReq} · ` : '';
         const remDetail = isRequestsOnlyAisModel(model)
           ? ((model.used_tokens ?? 0) > 0
-            ? `剩 ${model.effective_remaining_requests}次 · 已耗 ${formatTokens(model.used_tokens)} tok`
-            : `剩 ${model.effective_remaining_requests}次`)
-          : `剩 ${model.effective_remaining_requests}次 / ${formatTokens(model.effective_remaining_tokens)} tok`;
+            ? `${usedPrefix}剩 ${model.effective_remaining_requests}次 · 已耗 ${formatTokens(model.used_tokens)} tok`
+            : `${usedPrefix}剩 ${model.effective_remaining_requests}次`)
+          : `${usedPrefix}剩 ${model.effective_remaining_requests}次 / ${formatTokens(model.effective_remaining_tokens)} tok`;
         pushRow({
           kind: 'line',
           id: `ais-${toKebabId(model.id, 'model')}`,

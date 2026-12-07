@@ -1076,6 +1076,147 @@ export const PANEL_CSS = `
       display: none;
     }
 
+    /* Antigravity Model Usage Fold Drawer */
+    .pq-mu-group {
+      padding-top: 2px;
+    }
+
+    .pq-mu-body {
+      gap: 6px;
+    }
+
+    .pq-mu-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .pq-mu-meta {
+      font-size: 0.74em;
+      color: var(--pq-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      min-width: 0;
+      flex: 1 1 auto;
+    }
+
+    .pq-mu-seg {
+      display: inline-flex;
+      align-items: center;
+      padding: 1px;
+      border-radius: calc(var(--pq-radius) - 4px);
+      background: var(--pq-surface-2);
+      border: 1px solid color-mix(in srgb, var(--pq-border) 78%, transparent);
+      flex-shrink: 0;
+    }
+
+    .pq-mu-seg-btn {
+      border: 0;
+      background: transparent;
+      color: var(--pq-muted);
+      font: inherit;
+      font-size: 0.73em;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: calc(var(--pq-radius) - 5px);
+      cursor: pointer;
+      white-space: nowrap;
+      line-height: 1.35;
+      transition: background-color 0.14s ease, color 0.14s ease;
+    }
+
+    .pq-mu-seg-btn.is-active {
+      background: var(--pq-surface);
+      color: var(--pq-fg);
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+    }
+
+    .pq-mu-seg-btn:disabled {
+      opacity: 0.42;
+      cursor: default;
+    }
+
+    .pq-mu-list {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      min-width: 0;
+    }
+
+    .pq-mu-row {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      padding: 6px 8px;
+      border-radius: calc(var(--pq-radius) - 3px);
+      background: var(--pq-surface-2);
+      border: 1px solid color-mix(in srgb, var(--pq-border) 72%, transparent);
+      min-width: 0;
+    }
+
+    .pq-mu-row:hover {
+      border-color: color-mix(in srgb, var(--pq-full) 38%, var(--pq-border));
+    }
+
+    .pq-mu-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .pq-mu-name {
+      font-weight: 600;
+      font-size: 0.82em;
+      min-width: 0;
+      flex: 1 1 auto;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .pq-mu-val {
+      flex-shrink: 0;
+      white-space: nowrap;
+      font-size: 0.79em;
+      font-weight: 600;
+      color: var(--pq-fg);
+    }
+
+    .pq-mu-sub {
+      font-size: 0.73em;
+      color: var(--pq-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      min-width: 0;
+    }
+
+    .pq-mu-more-btn {
+      width: 100%;
+      border: 1px dashed color-mix(in srgb, var(--pq-border) 85%, transparent);
+      background: transparent;
+      color: var(--pq-muted);
+      border-radius: calc(var(--pq-radius) - 4px);
+      padding: 4px 8px;
+      font: inherit;
+      font-size: 0.75em;
+      font-weight: 600;
+      cursor: pointer;
+      text-align: center;
+      transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+    }
+
+    .pq-mu-more-btn:hover {
+      background: var(--pq-hover);
+      color: var(--pq-fg);
+      border-color: color-mix(in srgb, var(--pq-full) 45%, var(--pq-border));
+    }
+
     /* Bottom Collapsible Settings Card */
     .pq-settings-toggle {
       display: flex;

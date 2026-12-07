@@ -7,6 +7,7 @@ import {
   estimateMobileTextWidthPx,
   formatAisModelCompactValueLabel,
   formatAisModelValueLabel,
+  formatAisPanelRemText,
   isBottleneckTokens,
   isRequestsOnlyAisModel,
 } from '../src/shared/format.ts';
@@ -191,6 +192,45 @@ describe('requests-only models (limit_tokens <= 0)', () => {
       effective_percent: 100,
     });
     expect(formatAisModelValueLabel(textModel)).toBe('13/13号 · 100% · 剩650次/150M');
+
+    // used_requests > 0 surfaces cycle usage compactly while zero-usage models remain concise
+    const usedImgModel = makeModel(ALL_14_MODELS[10]!, {
+      available_accounts: 12,
+      eligible_accounts: 13,
+      used_requests: 145,
+      effective_remaining_requests: 955,
+      used_tokens: 0,
+      effective_remaining_tokens: 0,
+      effective_percent: 86.8,
+    });
+    expect(formatAisModelValueLabel(usedImgModel)).toBe('12/13号 · 86.8% · 用145 · 剩955次');
+    expect(formatAisPanelRemText(usedImgModel)).toBe('用145 · 剩955次');
+    expect(estimateMobileTextWidthPx(formatAisPanelRemText(usedImgModel))).toBeLessThan(244);
+
+    const usedImgWithTok = makeModel(ALL_14_MODELS[10]!, {
+      used_requests: 145,
+      effective_remaining_requests: 955,
+      used_tokens: 1_200_000,
+      effective_remaining_tokens: 0,
+    });
+    expect(formatAisPanelRemText(usedImgWithTok)).toBe('用145 · 剩955次 · 1.2M tok');
+    expect(estimateMobileTextWidthPx(formatAisPanelRemText(usedImgWithTok))).toBeLessThan(244);
+
+    const usedTextModel = makeModel(ALL_14_MODELS[1]!, {
+      available_accounts: 12,
+      eligible_accounts: 13,
+      used_requests: 145,
+      effective_remaining_requests: 955,
+      effective_remaining_tokens: 120_000_000,
+      effective_percent: 86.8,
+    });
+    expect(formatAisModelValueLabel(usedTextModel)).toBe('12/13号 · 86.8% · 用145 · 剩955次/120M');
+    expect(formatAisPanelRemText(usedTextModel)).toBe('用145 · 剩955次/120M');
+    expect(estimateMobileTextWidthPx(formatAisPanelRemText(usedTextModel))).toBeLessThan(244);
+
+    // Untouched models stay concise
+    expect(formatAisPanelRemText(textModel)).toBe('剩 650次 / 150M');
+    expect(formatAisPanelRemText(imgModel)).toBe('剩 600次');
   });
 });
 
@@ -201,10 +241,10 @@ describe('mobile <286px compact width budget across all 14 models', () => {
     expectNull?: boolean;
   }> = [
     { name: 'all available (100%)', overrides: { available_accounts: 13, eligible_accounts: 13, effective_percent: 100 }, expectNull: true },
-    { name: 'all available (92.3%)', overrides: { available_accounts: 13, eligible_accounts: 13, effective_percent: 92.3 }, expectNull: true },
+    { name: 'all available (92.3%, used 145)', overrides: { available_accounts: 13, eligible_accounts: 13, used_requests: 145, effective_percent: 92.3 }, expectNull: true },
     { name: 'zero eligible (0/0)', overrides: { available_accounts: 0, eligible_accounts: 0, effective_percent: 0 } },
-    { name: 'exhausted (0/13)', overrides: { available_accounts: 0, eligible_accounts: 13, effective_percent: 0 } },
-    { name: 'partial worst 12/13 @ 92%', overrides: { available_accounts: 12, eligible_accounts: 13, effective_percent: 92 } },
+    { name: 'exhausted (0/13, used 650)', overrides: { available_accounts: 0, eligible_accounts: 13, used_requests: 650, effective_percent: 0 } },
+    { name: 'partial worst 12/13 @ 92%', overrides: { available_accounts: 12, eligible_accounts: 13, used_requests: 145, effective_percent: 92 } },
     { name: 'partial worst 12/13 @ 92.3%', overrides: { available_accounts: 12, eligible_accounts: 13, effective_percent: 92.3 } },
     { name: 'partial worst 12/13 @ 99.6%', overrides: { available_accounts: 12, eligible_accounts: 13, effective_percent: 99.6 } },
     { name: 'partial worst 12/13 @ 100%', overrides: { available_accounts: 12, eligible_accounts: 13, effective_percent: 100 } },
@@ -377,6 +417,8 @@ describe('plugin/index.js pool_quota server tool', () => {
           models: Array<{
             id: string;
             category?: string;
+            used_requests: number;
+            remaining_requests: number;
             remaining_tokens: string | null;
             used_tokens: string;
             quota_mode: string;
@@ -388,11 +430,14 @@ describe('plugin/index.js pool_quota server tool', () => {
 
       const liteImg = parsed.aistudio.models.find((m) => m.id === 'gemini-3.1-flash-lite-image')!;
       expect(liteImg.category).toBe('image');
+      expect(liteImg.used_requests).toBe(0);
+      expect(liteImg.remaining_requests).toBe(500);
       expect(liteImg.remaining_tokens).toBeNull();
       expect(liteImg.used_tokens).toBe('2.5M');
       expect(liteImg.quota_mode).toBe('requests_only');
 
       const carbon = parsed.aistudio.models.find((m) => m.id === 'gemini-4-carbon')!;
+      expect(carbon.used_requests).toBe(0);
       expect(carbon.remaining_tokens).toBe('120M');
       expect(carbon.used_tokens).toBe('12.0M');
       expect(carbon.quota_mode).toBe('requests_and_tokens');

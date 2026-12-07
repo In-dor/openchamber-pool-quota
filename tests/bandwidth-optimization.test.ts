@@ -153,6 +153,69 @@ const buildHeavyRawSnapshot = (nowMs = 1_764_100_000_000): BoardSnapshot & Recor
         window_averages: [
           { key: 'gemini_5h', label: 'Gemini 5h', avg_remaining_percent: 82, account_count: 2 },
         ],
+        model_usage_24h: [
+          {
+            model: 'claude-opus-4-6-thinking',
+            requests: 450,
+            success_calls: 448,
+            failure_calls: 2,
+            total_tokens: 115_000_000,
+            cost: 37.5,
+            cache_hit_rate: 95.1,
+            cache_saved_cost: 120.4,
+          },
+          {
+            model: 'gemini-3.1-pro-preview',
+            requests: 210,
+            success_calls: 210,
+            failure_calls: 0,
+            total_tokens: 48_000_000,
+            cost: 12.2,
+            cache_hit_rate: 84.0,
+            cache_saved_cost: 0,
+          },
+          {
+            model: 'claude-sonnet-4-5',
+            requests: 80,
+            success_calls: 79,
+            failure_calls: 1,
+            total_tokens: 18_500_000,
+            cost: 4.8,
+            cache_hit_rate: null,
+          },
+        ],
+        model_usage: [
+          {
+            model: 'claude-opus-4-6-thinking',
+            requests: 4500,
+            success_calls: 4480,
+            failure_calls: 20,
+            total_tokens: 1_150_000_000,
+            cost: 375.0,
+            cache_hit_rate: 95.0,
+            cache_saved_cost: 1240.5,
+          },
+          {
+            model: 'gemini-3.1-pro-preview',
+            requests: 2100,
+            success_calls: 2090,
+            failure_calls: 10,
+            total_tokens: 480_000_000,
+            cost: 122.0,
+            cache_hit_rate: 86.2,
+            cache_saved_cost: 310.2,
+          },
+          {
+            model: 'claude-sonnet-4-5',
+            requests: 800,
+            success_calls: 795,
+            failure_calls: 5,
+            total_tokens: 185_000_000,
+            cost: 48.0,
+            cache_hit_rate: 78.5,
+            cache_saved_cost: 95.0,
+          },
+        ],
       },
       accounts: [
         {
@@ -401,6 +464,15 @@ describe('whitelist DTO projection (projectPanelSnapshot & projectPanelHistory)'
     expect(projectedOn.antigravity.summary.weighted_cache_hit_rate).toBe(88.4);
     expect(projectedOn.antigravity.summary.weighted_cache_hit_rate_24h).toBe(91.6);
     expect(projectedOn.antigravity.summary.total_cache_saved_cost).toBe(24_500.75);
+    expect(projectedOn.antigravity.summary.model_usage_24h).toHaveLength(3);
+    expect(projectedOn.antigravity.summary.model_usage).toHaveLength(3);
+    expect('success_calls' in projectedOn.antigravity.summary.model_usage_24h![0]!).toBe(false);
+    expect('failure_calls' in projectedOn.antigravity.summary.model_usage_24h![0]!).toBe(false);
+    expect(projectedOn.antigravity.summary.model_usage_24h![0]!.cache_saved_cost).toBe(120.4);
+    expect('cache_saved_cost' in projectedOn.antigravity.summary.model_usage_24h![1]!).toBe(false);
+    expect('cache_hit_rate' in projectedOn.antigravity.summary.model_usage_24h![2]!).toBe(false);
+    expect('model_usage' in acct1).toBe(false);
+    expect('model_usage_24h' in acct1).toBe(false);
 
     const g5 = acct1.windows.find((w) => w.key === 'gemini_5h')!;
     expect(g5.has_current_usage).toBe(true);
@@ -1037,12 +1109,12 @@ describe('upstream clients (?view=compact / ?view=tui, If-None-Match -> 304, leg
 });
 
 describe('manifest invariants & lossless panel CSS minification', () => {
-  it('keeps Work Status interval at 15000ms and version at 1.3.3', () => {
+  it('keeps Work Status interval at 15000ms and version at 1.4.0', () => {
     const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
       version: string;
       openchamber: { contributes: { statusSection: { source: { interval: number } } } };
     };
-    expect(pkg.version).toBe('1.3.3');
+    expect(pkg.version).toBe('1.4.0');
     expect(pkg.openchamber.contributes.statusSection.source.interval).toBe(15_000);
   });
 
@@ -1050,6 +1122,9 @@ describe('manifest invariants & lossless panel CSS minification', () => {
     const minified = minifyCss(PANEL_CSS);
     expect(minified.length).toBeLessThan(PANEL_CSS.length * 0.72);
     expect(minified).toContain('calc(var(--pq-radius) - 3px)');
+    expect(minified).toContain('calc(var(--pq-radius) - 4px)');
+    expect(minified).toContain('calc(var(--pq-radius) - 5px)');
+    expect(minified).not.toContain('calc(var(--pq-radius)-');
     expect(minified).toContain('color-mix(in srgb,var(--pq-healthy) 30%,transparent)');
     expect(minified).toContain(':root[data-oc-theme="dark"]');
     expect(minified).toContain('@media (max-width:260px)');
