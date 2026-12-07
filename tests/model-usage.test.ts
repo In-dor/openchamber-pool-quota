@@ -13,17 +13,27 @@ import type {
   PanelModelUsage,
 } from '../src/shared/types.ts';
 import { toPublicConfig } from '../src/shared/config.ts';
-import { computeSnapshotRev, projectPanelSnapshot } from '../src/service/panel-projection.ts';
+import {
+  PANEL_MODEL_USAGE_MAX_ITEMS,
+  computeSnapshotRev,
+  projectPanelSnapshot,
+} from '../src/service/panel-projection.ts';
 import {
   MODEL_USAGE_PANEL_INNER_MAX_PX,
   MODEL_USAGE_TOP_N,
+  MODEL_USAGE_WINDOW_ORDER,
   buildModelUsagePopTip,
+  countModelUsageModels,
   createAgModelUsageUiState,
+  extractModelUsageWindows,
+  formatModelUsageEmptyText,
   formatModelUsageRightText,
   formatModelUsageSubText,
   formatModelUsageToggleLabel,
+  formatModelUsageWindowLabel,
   renderAgModelUsageDrawer,
   resolveModelUsageWindow,
+  type ModelUsageWindows,
 } from '../src/panel/model-usage.ts';
 import { createPopTipController, type PopTipRect } from '../src/panel/pop-tip.ts';
 import { PANEL_CSS } from '../src/panel/styles.ts';
@@ -279,6 +289,12 @@ const createMiniDom = (viewport = { width: 360, height: 640 }) => {
   return { body, root, doc, win };
 };
 
+const SAMPLE_USAGE_5H: AntigravityModelUsage[] = [
+  { model: 'claude-opus-4-6-thinking', requests: 88, success_calls: 88, failure_calls: 0, total_tokens: 24_000_000, cost: 7.8, cache_hit_rate: 96.2, cache_saved_cost: 26.4 },
+  { model: 'gemini-3.1-pro-preview', requests: 34, success_calls: 34, failure_calls: 0, total_tokens: 8_200_000, cost: 2.1, cache_hit_rate: 86.0, cache_saved_cost: 5.5 },
+  { model: 'claude-sonnet-4-5', requests: 12, success_calls: 12, failure_calls: 0, total_tokens: 2_600_000, cost: 0.78, cache_hit_rate: 80.5, cache_saved_cost: 1.9 },
+];
+
 const SAMPLE_USAGE_24H: AntigravityModelUsage[] = [
   { model: 'claude-opus-4-6-thinking', requests: 450, success_calls: 448, failure_calls: 2, total_tokens: 115_000_000, cost: 37.5, cache_hit_rate: 95.1, cache_saved_cost: 120.4 },
   { model: 'gemini-3.1-pro-preview', requests: 180, success_calls: 180, failure_calls: 0, total_tokens: 42_000_000, cost: 11.8, cache_hit_rate: 84.2, cache_saved_cost: 28.1 },
@@ -287,6 +303,15 @@ const SAMPLE_USAGE_24H: AntigravityModelUsage[] = [
   { model: 'gemini-3-flash-preview', requests: 12, success_calls: 12, failure_calls: 0, total_tokens: 2_100_000, cost: 0.45, cache_hit_rate: null },
   { model: 'gemini-3.1-flash-lite-preview', requests: 5, success_calls: 5, failure_calls: 0, total_tokens: 800_000, cost: 0.12, cache_hit_rate: 0 },
   { model: 'claude-haiku-4-5-20251001', requests: 2, success_calls: 2, failure_calls: 0, total_tokens: 210_000, cost: 0.04 },
+];
+
+const SAMPLE_USAGE_7D: AntigravityModelUsage[] = [
+  { model: 'claude-opus-4-6-thinking', requests: 1800, success_calls: 1790, failure_calls: 10, total_tokens: 460_000_000, cost: 150, cache_hit_rate: 94.6, cache_saved_cost: 482.5 },
+  { model: 'gemini-3.1-pro-preview', requests: 720, success_calls: 716, failure_calls: 4, total_tokens: 168_000_000, cost: 47.2, cache_hit_rate: 85.1, cache_saved_cost: 112.4 },
+  { model: 'claude-sonnet-4-5', requests: 260, success_calls: 258, failure_calls: 2, total_tokens: 58_000_000, cost: 16.8, cache_hit_rate: 80.2, cache_saved_cost: 38.6 },
+  { model: 'gemini-2.5-pro', requests: 100, success_calls: 100, failure_calls: 0, total_tokens: 24_800_000, cost: 7.6, cache_hit_rate: 67.4, cache_saved_cost: 9.2 },
+  { model: 'gemini-3-flash-preview', requests: 48, success_calls: 48, failure_calls: 0, total_tokens: 8_400_000, cost: 1.8, cache_hit_rate: 51.0, cache_saved_cost: 2.1 },
+  { model: 'gemini-3.1-flash-lite-preview', requests: 16, success_calls: 16, failure_calls: 0, total_tokens: 2_800_000, cost: 0.42, cache_hit_rate: 39.0, cache_saved_cost: 0.3 },
 ];
 
 const SAMPLE_USAGE_ALL: AntigravityModelUsage[] = [
@@ -302,7 +327,9 @@ const SAMPLE_USAGE_ALL: AntigravityModelUsage[] = [
 
 const makeSnapshot = (opts: {
   modelUsage?: AntigravityModelUsage[];
+  modelUsage5h?: AntigravityModelUsage[];
   modelUsage24h?: AntigravityModelUsage[];
+  modelUsage7d?: AntigravityModelUsage[];
   aisUsedRequests?: number;
 } = {}): BoardSnapshot => {
   const nowMs = 1_764_300_000_000;
@@ -325,8 +352,10 @@ const makeSnapshot = (opts: {
         weighted_cache_hit_rate_24h: 93.4,
         total_cache_saved_cost: 1647.4,
         window_averages: [],
-        ...(opts.modelUsage !== undefined ? { model_usage: structuredClone(opts.modelUsage) } : {}),
+        ...(opts.modelUsage5h !== undefined ? { model_usage_5h: structuredClone(opts.modelUsage5h) } : {}),
         ...(opts.modelUsage24h !== undefined ? { model_usage_24h: structuredClone(opts.modelUsage24h) } : {}),
+        ...(opts.modelUsage7d !== undefined ? { model_usage_7d: structuredClone(opts.modelUsage7d) } : {}),
+        ...(opts.modelUsage !== undefined ? { model_usage: structuredClone(opts.modelUsage) } : {}),
       },
       accounts: [
         {
@@ -434,22 +463,39 @@ const makeSnapshot = (opts: {
   };
 };
 
-describe('server DTO projection for AGY model_usage & rev determinism', () => {
-  it('projects lean PanelModelUsage on summary only (even for single-account) and strips call status & non-positive saved cost', () => {
+describe('server DTO projection for 4-window AGY model_usage, tail aggregation & rev determinism', () => {
+  it('projects lean PanelModelUsage for 5h/24h/7d/all on summary only and strips call status & non-positive saved cost', () => {
     const snap = makeSnapshot({
-      modelUsage: SAMPLE_USAGE_ALL,
+      modelUsage5h: SAMPLE_USAGE_5H,
       modelUsage24h: SAMPLE_USAGE_24H,
+      modelUsage7d: SAMPLE_USAGE_7D,
+      modelUsage: SAMPLE_USAGE_ALL,
     });
     const projected = projectPanelSnapshot(snap, { showAis: false });
     const summary = projected.antigravity.summary;
 
+    expect(summary.model_usage_5h).toHaveLength(3);
     expect(summary.model_usage_24h).toHaveLength(7);
+    expect(summary.model_usage_7d).toHaveLength(6);
     expect(summary.model_usage).toHaveLength(8);
-    expect('model_usage' in projected.antigravity.accounts[0]!).toBe(false);
-    expect('model_usage_24h' in projected.antigravity.accounts[0]!).toBe(false);
+    for (const key of ['model_usage', 'model_usage_5h', 'model_usage_24h', 'model_usage_7d']) {
+      expect(key in projected.antigravity.accounts[0]!).toBe(false);
+    }
 
-    const first = summary.model_usage_24h![0]!;
-    expect(first).toEqual({
+    const first5h = summary.model_usage_5h![0]!;
+    expect(first5h).toEqual({
+      model: 'claude-opus-4-6-thinking',
+      requests: 88,
+      total_tokens: 24_000_000,
+      cost: 7.8,
+      cache_hit_rate: 96.2,
+      cache_saved_cost: 26.4,
+    });
+    expect('success_calls' in first5h).toBe(false);
+    expect('failure_calls' in first5h).toBe(false);
+
+    const first24h = summary.model_usage_24h![0]!;
+    expect(first24h).toEqual({
       model: 'claude-opus-4-6-thinking',
       requests: 450,
       total_tokens: 115_000_000,
@@ -457,8 +503,6 @@ describe('server DTO projection for AGY model_usage & rev determinism', () => {
       cache_hit_rate: 95.1,
       cache_saved_cost: 120.4,
     });
-    expect('success_calls' in first).toBe(false);
-    expect('failure_calls' in first).toBe(false);
 
     // cache_saved_cost <= 0 is omitted
     const fourth = summary.model_usage_24h![3]!;
@@ -470,43 +514,130 @@ describe('server DTO projection for AGY model_usage & rev determinism', () => {
     expect(summary.model_usage_24h![5]!.cache_hit_rate).toBe(0);
   });
 
-  it('omits model_usage fields on legacy boards or empty arrays and keeps rev stable across stripped fields', () => {
+  it('keeps <=12 models verbatim and aggregates long tail (>12 models) into a single summary entry preserving exact totals', () => {
+    const exact12: AntigravityModelUsage[] = Array.from({ length: PANEL_MODEL_USAGE_MAX_ITEMS }, (_, i) => ({
+      model: `model-${i + 1}`,
+      requests: 100 - i * 5,
+      total_tokens: (100 - i * 5) * 10_000,
+      cost: 1 + i * 0.1,
+    }));
+    const proj12 = projectPanelSnapshot(makeSnapshot({ modelUsage7d: exact12 }), { showAis: false });
+    expect(proj12.antigravity.summary.model_usage_7d).toHaveLength(PANEL_MODEL_USAGE_MAX_ITEMS);
+    expect(proj12.antigravity.summary.model_usage_7d![PANEL_MODEL_USAGE_MAX_ITEMS - 1]!.model).toBe('model-12');
+
+    const long16: AntigravityModelUsage[] = Array.from({ length: 16 }, (_, i) => ({
+      model: `model-${i + 1}`,
+      requests: 200 - i * 10,
+      total_tokens: (200 - i * 10) * 100_000,
+      cost: Math.round((20 - i) * 100) / 100,
+      cache_hit_rate: 80,
+      cache_saved_cost: i >= 14 ? 0 : 1.5,
+    }));
+    const proj16 = projectPanelSnapshot(makeSnapshot({ modelUsage: long16 }), { showAis: false });
+    const list = proj16.antigravity.summary.model_usage!;
+    expect(list).toHaveLength(PANEL_MODEL_USAGE_MAX_ITEMS);
+    const tailBucket = list[PANEL_MODEL_USAGE_MAX_ITEMS - 1]!;
+    expect(tailBucket.model).toBe('其余 5 款');
+    expect('cache_hit_rate' in tailBucket).toBe(false);
+    expect(tailBucket.requests).toBe(90 + 80 + 70 + 60 + 50);
+    expect(tailBucket.total_tokens).toBe((90 + 80 + 70 + 60 + 50) * 100_000);
+    expect(tailBucket.cost).toBe(9 + 8 + 7 + 6 + 5);
+    expect(tailBucket.cache_saved_cost).toBe(4.5);
+    expect(countModelUsageModels(list)).toBe(16);
+  });
+
+  it('omits all 4 model_usage fields on legacy/empty boards and keeps rev deterministic across stripped vs live fields', () => {
     const pubCfg = toPublicConfig({ url: 'http://127.0.0.1:18380', passcode: '', showAis: false, compactQuota: true });
 
     const legacyProjected = projectPanelSnapshot(makeSnapshot(), pubCfg);
-    expect('model_usage' in legacyProjected.antigravity.summary).toBe(false);
-    expect('model_usage_24h' in legacyProjected.antigravity.summary).toBe(false);
+    for (const key of ['model_usage', 'model_usage_5h', 'model_usage_24h', 'model_usage_7d']) {
+      expect(key in legacyProjected.antigravity.summary).toBe(false);
+    }
 
-    const emptyProjected = projectPanelSnapshot(makeSnapshot({ modelUsage: [], modelUsage24h: [] }), pubCfg);
-    expect('model_usage' in emptyProjected.antigravity.summary).toBe(false);
-    expect('model_usage_24h' in emptyProjected.antigravity.summary).toBe(false);
+    const emptyProjected = projectPanelSnapshot(
+      makeSnapshot({ modelUsage: [], modelUsage5h: [], modelUsage24h: [], modelUsage7d: [] }),
+      pubCfg,
+    );
+    for (const key of ['model_usage', 'model_usage_5h', 'model_usage_24h', 'model_usage_7d']) {
+      expect(key in emptyProjected.antigravity.summary).toBe(false);
+    }
     expect(computeSnapshotRev(legacyProjected, pubCfg)).toBe(computeSnapshotRev(emptyProjected, pubCfg));
 
-    // Stripped success_calls/failure_calls ticks do NOT invalidate rev; request changes DO invalidate rev
-    const snapA = makeSnapshot({ modelUsage: SAMPLE_USAGE_ALL, modelUsage24h: SAMPLE_USAGE_24H });
+    // Stripped success_calls/failure_calls ticks do NOT invalidate rev; 5h / 7d request ticks DO invalidate rev
+    const snapA = makeSnapshot({
+      modelUsage5h: SAMPLE_USAGE_5H,
+      modelUsage24h: SAMPLE_USAGE_24H,
+      modelUsage7d: SAMPLE_USAGE_7D,
+      modelUsage: SAMPLE_USAGE_ALL,
+    });
     const revA = computeSnapshotRev(projectPanelSnapshot(snapA, pubCfg), pubCfg);
 
     const snapStrippedTick = structuredClone(snapA);
-    snapStrippedTick.antigravity.summary.model_usage_24h![0]!.success_calls = 445;
-    snapStrippedTick.antigravity.summary.model_usage_24h![0]!.failure_calls = 5;
+    snapStrippedTick.antigravity.summary.model_usage_5h![0]!.success_calls = 86;
+    snapStrippedTick.antigravity.summary.model_usage_5h![0]!.failure_calls = 2;
+    snapStrippedTick.antigravity.summary.model_usage_7d![0]!.success_calls = 1785;
     expect(computeSnapshotRev(projectPanelSnapshot(snapStrippedTick, pubCfg), pubCfg)).toBe(revA);
 
-    const snapReqTick = structuredClone(snapA);
-    snapReqTick.antigravity.summary.model_usage_24h![0]!.requests = 455;
-    expect(computeSnapshotRev(projectPanelSnapshot(snapReqTick, pubCfg), pubCfg)).not.toBe(revA);
+    const snap5hTick = structuredClone(snapA);
+    snap5hTick.antigravity.summary.model_usage_5h![0]!.requests = 92;
+    expect(computeSnapshotRev(projectPanelSnapshot(snap5hTick, pubCfg), pubCfg)).not.toBe(revA);
+
+    const snap7dTick = structuredClone(snapA);
+    snap7dTick.antigravity.summary.model_usage_7d![0]!.requests = 1805;
+    expect(computeSnapshotRev(projectPanelSnapshot(snap7dTick, pubCfg), pubCfg)).not.toBe(revA);
   });
 });
 
-describe('panel AGY model usage drawer, 15s polling preservation, pop-tip & <286px width guard', () => {
-  it('hides cleanly when model usage is absent or empty (legacy board compatibility)', () => {
+describe('panel AGY 4-window model usage drawer, empty-cycle handling, 15s polling preservation & <286px width guard', () => {
+  it('hides cleanly when all 4 model usage lists are absent or empty (legacy board compatibility)', () => {
     const { doc } = createMiniDom();
     const state = createAgModelUsageUiState();
     expect(renderAgModelUsageDrawer({ active_accounts: 1 }, state, { doc: doc as unknown as Document })).toBeNull();
-    expect(renderAgModelUsageDrawer({ active_accounts: 1, model_usage: [], model_usage_24h: [] }, state, { doc: doc as unknown as Document })).toBeNull();
+    expect(
+      renderAgModelUsageDrawer(
+        { active_accounts: 1, model_usage_5h: [], model_usage_24h: [], model_usage_7d: [], model_usage: [] },
+        state,
+        { doc: doc as unknown as Document },
+      ),
+    ).toBeNull();
   });
 
-  it('defaults collapsed, expands to 24h Top 5, switches to cumulative & tail, and preserves state + pop-tip across 15s re-render', () => {
-    let clockMs = 5_000;
+  it('formats dynamic collapsed toggle labels across all non-empty window combinations', () => {
+    const empty: ModelUsageWindows = { '5h': [], '24h': [], '7d': [], all: [] };
+    const p5h = extractModelUsageWindows(
+      projectPanelSnapshot(makeSnapshot({ modelUsage5h: SAMPLE_USAGE_5H }), { showAis: false }).antigravity.summary,
+    )['5h'];
+    const p24h = extractModelUsageWindows(
+      projectPanelSnapshot(makeSnapshot({ modelUsage24h: SAMPLE_USAGE_24H }), { showAis: false }).antigravity.summary,
+    )['24h'];
+    const p7d = extractModelUsageWindows(
+      projectPanelSnapshot(makeSnapshot({ modelUsage7d: SAMPLE_USAGE_7D }), { showAis: false }).antigravity.summary,
+    )['7d'];
+    const pAll = extractModelUsageWindows(
+      projectPanelSnapshot(makeSnapshot({ modelUsage: SAMPLE_USAGE_ALL }), { showAis: false }).antigravity.summary,
+    ).all;
+
+    // 5h + 7d present -> 5h / 7d
+    expect(formatModelUsageToggleLabel({ '5h': p5h, '24h': p24h, '7d': p7d, all: pAll }))
+      .toBe('模型调用分布 · 5h 134 / 7d 2.9K');
+    // 5h empty -> 24h / 7d
+    expect(formatModelUsageToggleLabel({ '5h': [], '24h': p24h, '7d': p7d, all: pAll }))
+      .toBe('模型调用分布 · 24h 739 / 7d 2.9K');
+    // 5h & 24h empty -> 7d / 累计
+    expect(formatModelUsageToggleLabel({ '5h': [], '24h': [], '7d': p7d, all: pAll }))
+      .toBe('模型调用分布 · 7d 2.9K / 累计 7.4K');
+    // Legacy v1.4.0 board (only 24h & all) -> 24h / 累计
+    expect(formatModelUsageToggleLabel({ '5h': [], '24h': p24h, '7d': [], all: pAll }))
+      .toBe('模型调用分布 · 24h 739 / 累计 7.4K');
+    // Single-window fallbacks
+    expect(formatModelUsageToggleLabel({ ...empty, '5h': p5h })).toBe('模型调用分布 · 5h 134');
+    expect(formatModelUsageToggleLabel({ ...empty, '7d': p7d })).toBe('模型调用分布 · 7d 2.9K');
+    expect(formatModelUsageToggleLabel({ ...empty, all: pAll })).toBe('模型调用分布 · 累计 7.4K');
+    expect(formatModelUsageToggleLabel({ ...empty, '5h': p5h, '24h': p24h })).toBe('模型调用分布 · 5h 134 / 24h 739');
+  });
+
+  it('defaults to 5h, supports all 4 clickable tabs (5h|24h|7d|累计), tail expansion & preserves state + pop-tip across 15s polling', () => {
+    const clockMs = 5_000;
     const { body, root, doc, win } = createMiniDom({ width: 360, height: 640 });
     const popTip = createPopTipController({
       doc: doc as unknown as Document,
@@ -517,8 +648,10 @@ describe('panel AGY model usage drawer, 15s polling preservation, pop-tip & <286
 
     const state = createAgModelUsageUiState();
     const snap1 = projectPanelSnapshot(makeSnapshot({
-      modelUsage: SAMPLE_USAGE_ALL,
+      modelUsage5h: SAMPLE_USAGE_5H,
       modelUsage24h: SAMPLE_USAGE_24H,
+      modelUsage7d: SAMPLE_USAGE_7D,
+      modelUsage: SAMPLE_USAGE_ALL,
     }), { showAis: false });
 
     const drawer1 = renderAgModelUsageDrawer(snap1.antigravity.summary, state, {
@@ -533,49 +666,50 @@ describe('panel AGY model usage drawer, 15s polling preservation, pop-tip & <286
     const drawerBody = drawer1.querySelector('.pq-mu-body')!;
     expect(toggleBtn.getAttribute('aria-expanded')).toBe('false');
     expect(drawerBody.hidden).toBe(true);
-    expect(toggleBtn.querySelector('.pq-full-toggle-text')?.textContent).toBe('模型调用分布 · 24h 739 / 累计 7.4K');
+    expect(toggleBtn.querySelector('.pq-full-toggle-text')?.textContent).toBe('模型调用分布 · 5h 134 / 7d 2.9K');
 
-    // Expand -> defaults to 24h Top 5 + expand remaining 2 models button
+    // Expand -> defaults to first non-empty ('5h'), renders all 4 segmented buttons enabled
     toggleBtn.click();
     expect(state.expanded).toBe(true);
-    expect(toggleBtn.getAttribute('aria-expanded')).toBe('true');
     expect(drawerBody.hidden).toBe(false);
-    expect(drawerBody.querySelectorAll('.pq-mu-row')).toHaveLength(MODEL_USAGE_TOP_N);
-    expect(drawerBody.querySelector('[data-pq-mu-win="24h"]')?.getAttribute('aria-pressed')).toBe('true');
-    expect(drawerBody.querySelector('.pq-mu-more-btn')?.textContent).toBe('展开其余 2 款 ▾');
+    const segButtons = drawerBody.querySelectorAll('.pq-mu-seg-btn');
+    expect(segButtons.map((b) => b.textContent)).toEqual(['5h', '24h', '7d', '累计']);
+    expect(segButtons.every((b) => !b.disabled)).toBe(true);
+    expect(drawerBody.querySelector('[data-pq-mu-win="5h"]')?.getAttribute('aria-pressed')).toBe('true');
+    expect(drawerBody.querySelector('.pq-mu-meta')?.textContent).toBe('本轮 5h · 3 款 · 134次');
+    expect(drawerBody.querySelectorAll('.pq-mu-row')).toHaveLength(3);
+    expect(drawerBody.querySelector('.pq-mu-more-btn')).toBeNull();
 
-    // Switch to cumulative ('all') -> shows Top 5 of 8 models + expand remaining 3
-    drawerBody.querySelector('[data-pq-mu-win="all"]')?.click();
-    expect(state.selectedWindow).toBe('all');
-    expect(drawerBody.querySelector('[data-pq-mu-win="all"]')?.getAttribute('aria-pressed')).toBe('true');
+    // Switch to 7d -> Top 5 of 6 models + expand remaining 1
+    drawerBody.querySelector('[data-pq-mu-win="7d"]')?.click();
+    expect(state.selectedWindow).toBe('7d');
+    expect(drawerBody.querySelector('[data-pq-mu-win="7d"]')?.getAttribute('aria-pressed')).toBe('true');
+    expect(drawerBody.querySelector('.pq-mu-meta')?.textContent).toBe('本轮 7d · 6 款 · 2.9K次');
     expect(drawerBody.querySelectorAll('.pq-mu-row')).toHaveLength(MODEL_USAGE_TOP_N);
-    expect(drawerBody.querySelector('.pq-mu-more-btn')?.textContent).toBe('展开其余 3 款 ▾');
+    expect(drawerBody.querySelector('.pq-mu-more-btn')?.textContent).toBe('展开其余 1 款 ▾');
 
-    // Expand long-tail -> shows all 8 models
+    // Expand 7d tail -> shows all 6 models & tap row #1 to pin pop-tip
     drawerBody.querySelector('.pq-mu-more-btn')?.click();
-    expect(state.tailExpanded.all).toBe(true);
-    const rowsBeforePoll = drawerBody.querySelectorAll('.pq-mu-row');
-    expect(rowsBeforePoll).toHaveLength(8);
-    expect(drawerBody.querySelector('.pq-mu-more-btn')?.textContent).toBe('收起其余 3 款 ▴');
-
-    // Verify Row 1 & Row 2 formatting on #1 cumulative model
-    const topRow = rowsBeforePoll[0]!;
-    expect(topRow.querySelector('.pq-mu-name')?.textContent).toBe('claude-opus-4-6-thinking');
-    expect(topRow.querySelector('.pq-mu-val')?.textContent).toBe('4.5K次 · 61%');
-    expect(topRow.querySelector('.pq-mu-sub')?.textContent).toBe('1.15B · $375 · 缓95%');
-    expect(topRow.dataset.pqTipId).toBe('ag-mu-all-claude-opus-4-6-thinking');
-
-    // Tap topRow to pin popover tooltip
-    doc.dispatch('click', { target: topRow, stopPropagation: () => {} });
+    expect(state.tailExpanded['7d']).toBe(true);
+    const rows7d = drawerBody.querySelectorAll('.pq-mu-row');
+    expect(rows7d).toHaveLength(6);
+    const top7dRow = rows7d[0]!;
+    expect(top7dRow.dataset.pqTipId).toBe('ag-mu-7d-claude-opus-4-6-thinking');
+    doc.dispatch('click', { target: top7dRow, stopPropagation: () => {} });
     expect(popTip.isOpen()).toBe(true);
-    expect(popTip.getActiveTipId()).toBe('ag-mu-all-claude-opus-4-6-thinking');
+    expect(popTip.getActiveTipId()).toBe('ag-mu-7d-claude-opus-4-6-thinking');
     const tipEl = body.querySelector('.pq-pop-tip')!;
-    expect(tipEl.querySelector('.pq-pop-tip-body')?.textContent).toContain('调用 4,500 次');
-    expect(tipEl.querySelector('.pq-pop-tip-body')?.textContent).toContain('约省 $1241');
+    expect(tipEl.querySelector('.pq-pop-tip-title')?.textContent).toBe('claude-opus-4-6-thinking（本轮 7d）');
+    expect(tipEl.querySelector('.pq-pop-tip-body')?.textContent).toContain('调用 1,800 次');
 
-    // Simulate 15s polling re-render with incremented requests
-    const snap2Raw = makeSnapshot({ modelUsage: SAMPLE_USAGE_ALL, modelUsage24h: SAMPLE_USAGE_24H });
-    snap2Raw.antigravity.summary.model_usage![0]!.requests = 4620;
+    // Simulate 15s polling re-render with incremented 7d requests -> preserves 7d tab, tail expansion, and open pop-tip!
+    const snap2Raw = makeSnapshot({
+      modelUsage5h: SAMPLE_USAGE_5H,
+      modelUsage24h: SAMPLE_USAGE_24H,
+      modelUsage7d: SAMPLE_USAGE_7D,
+      modelUsage: SAMPLE_USAGE_ALL,
+    });
+    snap2Raw.antigravity.summary.model_usage_7d![0]!.requests = 1860;
     const snap2 = projectPanelSnapshot(snap2Raw, { showAis: false });
 
     popTip.markRenderSyncing();
@@ -587,30 +721,125 @@ describe('panel AGY model usage drawer, 15s polling preservation, pop-tip & <286
     root.appendChild(drawer2);
     popTip.syncAfterRender(root as unknown as ParentNode);
 
-    // Preserves expanded drawer, 'all' tab, tail expansion (8 rows), and open pop-tip with live updated body!
     expect(drawer2.querySelector('.pq-mu-body')?.hidden).toBe(false);
-    expect(drawer2.querySelector('[data-pq-mu-win="all"]')?.getAttribute('aria-pressed')).toBe('true');
-    expect(drawer2.querySelectorAll('.pq-mu-row')).toHaveLength(8);
+    expect(drawer2.querySelector('[data-pq-mu-win="7d"]')?.getAttribute('aria-pressed')).toBe('true');
+    expect(drawer2.querySelectorAll('.pq-mu-row')).toHaveLength(6);
     expect(popTip.isOpen()).toBe(true);
-    expect(popTip.getActiveTipId()).toBe('ag-mu-all-claude-opus-4-6-thinking');
-    expect(tipEl.querySelector('.pq-pop-tip-body')?.textContent).toContain('调用 4,620 次');
+    expect(popTip.getActiveTipId()).toBe('ag-mu-7d-claude-opus-4-6-thinking');
+    expect(tipEl.querySelector('.pq-pop-tip-body')?.textContent).toContain('调用 1,860 次');
 
-    // Auto-fallback to 'all' when 24h is empty
-    const onlyAllState = createAgModelUsageUiState();
-    onlyAllState.expanded = true;
-    const snapAllOnly = projectPanelSnapshot(makeSnapshot({ modelUsage: SAMPLE_USAGE_ALL, modelUsage24h: [] }), { showAis: false });
-    expect(resolveModelUsageWindow(null, [], snapAllOnly.antigravity.summary.model_usage!)).toBe('all');
-    expect(formatModelUsageToggleLabel([], snapAllOnly.antigravity.summary.model_usage!)).toBe('模型调用分布 · 累计 7.4K');
-    const drawerAllOnly = renderAgModelUsageDrawer(snapAllOnly.antigravity.summary, onlyAllState, {
-      doc: doc as unknown as Document,
-    }) as unknown as MiniElement;
-    expect(drawerAllOnly.querySelector('[data-pq-mu-win="all"]')?.getAttribute('aria-pressed')).toBe('true');
-    expect(drawerAllOnly.querySelector('[data-pq-mu-win="24h"]')?.disabled).toBe(true);
+    // Switch to cumulative ('all') -> hides 7d tip, renders Top 5 of 8 + expand remaining 3
+    drawer2.querySelector('[data-pq-mu-win="all"]')?.click();
+    expect(popTip.isOpen()).toBe(false);
+    expect(state.selectedWindow).toBe('all');
+    expect(drawer2.querySelectorAll('.pq-mu-row')).toHaveLength(MODEL_USAGE_TOP_N);
+    expect(drawer2.querySelector('.pq-mu-more-btn')?.textContent).toBe('展开其余 3 款 ▾');
+
+    drawer2.querySelector('.pq-mu-more-btn')?.click();
+    expect(state.tailExpanded.all).toBe(true);
+    const allRows = drawer2.querySelectorAll('.pq-mu-row');
+    expect(allRows).toHaveLength(8);
+    expect(allRows[0]!.querySelector('.pq-mu-val')?.textContent).toBe('4.5K次 · 61%');
+    expect(allRows[0]!.querySelector('.pq-mu-sub')?.textContent).toBe('1.15B · $375 · 缓95%');
 
     popTip.dispose();
   });
 
-  it('guards 360dp <286px (card inner ~244px) two-line overflow safety, CSS calc() spacing & bundled panel/main.js', () => {
+  it('keeps all 4 tabs clickable when 5h/7d are omitted or empty and displays friendly empty-cycle state without error', () => {
+    const { root, doc } = createMiniDom({ width: 360, height: 640 });
+
+    // Scenario A: New board right after 5h reset (model_usage_5h omitted/empty, 24h & 7d & all populated)
+    const state = createAgModelUsageUiState();
+    state.expanded = true;
+    const snapAfterReset = projectPanelSnapshot(makeSnapshot({
+      modelUsage5h: [],
+      modelUsage24h: SAMPLE_USAGE_24H,
+      modelUsage7d: SAMPLE_USAGE_7D,
+      modelUsage: SAMPLE_USAGE_ALL,
+    }), { showAis: false });
+
+    const drawer = renderAgModelUsageDrawer(snapAfterReset.antigravity.summary, state, {
+      doc: doc as unknown as Document,
+    }) as unknown as MiniElement;
+    root.appendChild(drawer);
+
+    // Auto-selects first non-empty ('24h') while all 4 buttons remain clickable
+    expect(drawer.querySelector('.pq-full-toggle-text')?.textContent).toBe('模型调用分布 · 24h 739 / 7d 2.9K');
+    expect(drawer.querySelector('[data-pq-mu-win="24h"]')?.getAttribute('aria-pressed')).toBe('true');
+    const btn5h = drawer.querySelector('[data-pq-mu-win="5h"]')!;
+    expect(btn5h.disabled).toBe(false);
+    expect(btn5h.classList.contains('is-empty')).toBe(true);
+
+    // Click '5h' -> switches cleanly to '5h' and displays friendly empty message
+    btn5h.click();
+    expect(state.selectedWindow).toBe('5h');
+    expect(drawer.querySelector('[data-pq-mu-win="5h"]')?.getAttribute('aria-pressed')).toBe('true');
+    expect(drawer.querySelector('.pq-mu-meta')?.textContent).toBe('本轮 5h · 0次');
+    expect(drawer.querySelector('.pq-mu-empty')?.textContent).toBe('本轮 5h 周期暂无调用');
+    expect(drawer.querySelectorAll('.pq-mu-row')).toHaveLength(0);
+    expect(drawer.querySelector('.pq-mu-more-btn')).toBeNull();
+
+    // Next 15s poll still empty -> keeps '5h' selected without snapping away
+    const drawerStillEmpty = renderAgModelUsageDrawer(snapAfterReset.antigravity.summary, state, {
+      doc: doc as unknown as Document,
+    }) as unknown as MiniElement;
+    expect(drawerStillEmpty.querySelector('[data-pq-mu-win="5h"]')?.getAttribute('aria-pressed')).toBe('true');
+    expect(drawerStillEmpty.querySelector('.pq-mu-empty')?.textContent).toBe('本轮 5h 周期暂无调用');
+
+    // Subsequent poll gets 5h traffic -> immediately shows rows on '5h'
+    const snapWith5h = projectPanelSnapshot(makeSnapshot({
+      modelUsage5h: SAMPLE_USAGE_5H,
+      modelUsage24h: SAMPLE_USAGE_24H,
+      modelUsage7d: SAMPLE_USAGE_7D,
+      modelUsage: SAMPLE_USAGE_ALL,
+    }), { showAis: false });
+    const drawerWith5h = renderAgModelUsageDrawer(snapWith5h.antigravity.summary, state, {
+      doc: doc as unknown as Document,
+    }) as unknown as MiniElement;
+    expect(drawerWith5h.querySelector('[data-pq-mu-win="5h"]')?.getAttribute('aria-pressed')).toBe('true');
+    expect(drawerWith5h.querySelector('.pq-mu-empty')).toBeNull();
+    expect(drawerWith5h.querySelectorAll('.pq-mu-row')).toHaveLength(3);
+
+    // Scenario B: Legacy v1.4.0 board (only model_usage_24h & model_usage, neither 5h nor 7d present)
+    const legacyState = createAgModelUsageUiState();
+    legacyState.expanded = true;
+    const snapLegacyV140 = projectPanelSnapshot(makeSnapshot({
+      modelUsage24h: SAMPLE_USAGE_24H,
+      modelUsage: SAMPLE_USAGE_ALL,
+    }), { showAis: false });
+    const legacyDrawer = renderAgModelUsageDrawer(snapLegacyV140.antigravity.summary, legacyState, {
+      doc: doc as unknown as Document,
+    }) as unknown as MiniElement;
+    expect(legacyDrawer.querySelector('.pq-full-toggle-text')?.textContent).toBe('模型调用分布 · 24h 739 / 累计 7.4K');
+    expect(legacyDrawer.querySelector('[data-pq-mu-win="24h"]')?.getAttribute('aria-pressed')).toBe('true');
+    legacyDrawer.querySelector('[data-pq-mu-win="7d"]')?.click();
+    expect(legacyDrawer.querySelector('.pq-mu-empty')?.textContent).toBe('本轮 7d 周期暂无调用');
+
+    // Scenario C: Only cumulative ('all') populated -> default selects 'all'
+    const allOnlyWindows = extractModelUsageWindows(
+      projectPanelSnapshot(makeSnapshot({ modelUsage: SAMPLE_USAGE_ALL }), { showAis: false }).antigravity.summary,
+    );
+    expect(resolveModelUsageWindow(null, allOnlyWindows)).toBe('all');
+    expect(formatModelUsageEmptyText('all')).toBe('暂无累计调用记录');
+    expect(formatModelUsageWindowLabel('5h')).toBe('本轮 5h');
+    expect(formatModelUsageWindowLabel('7d')).toBe('本轮 7d');
+  });
+
+  it('guards 360dp <286px (card inner ~244px) width budget for toggle label, 4-tab switcher, rows, CSS & bundled panel/main.js', () => {
+    // 1. 4-tab segmented switcher width budget at 0.72em (~10px; even unscaled 14px text + padding fits well inside 244px)
+    const segLabels = ['5h', '24h', '7d', '累计'];
+    const segTextPxAt072em = segLabels.reduce((acc, lbl) => acc + estimateMobileTextWidthPx(lbl) * 0.72 + 11, 4);
+    expect(segTextPxAt072em).toBeLessThan(130);
+    // Remaining room for meta text on the same line inside 244px card inner width
+    const metaWorstPxAt074em = estimateMobileTextWidthPx('本轮 7d · 14 款 · 9.9K次') * 0.74;
+    expect(segTextPxAt072em + 6 + metaWorstPxAt074em).toBeLessThan(MODEL_USAGE_PANEL_INNER_MAX_PX);
+
+    // 2. Collapsed toggle button text budget inside 244px card inner width (at 0.81em font, minus dot/chevron/padding ~44px)
+    const worstToggleLabel = '模型调用分布 · 5h 99.9K / 7d 999K';
+    const toggleInnerPx = estimateMobileTextWidthPx(worstToggleLabel) * 0.81 + 44;
+    expect(toggleInnerPx).toBeLessThan(MODEL_USAGE_PANEL_INNER_MAX_PX);
+
+    // 3. Row right text & sub text width safety
     const worstCases: Array<{ item: PanelModelUsage; total: number }> = [
       {
         item: { model: 'claude-opus-4-6-thinking', requests: 4500, total_tokens: 1_150_000_000, cost: 375, cache_hit_rate: 95.1, cache_saved_cost: 1240.5 },
@@ -621,7 +850,7 @@ describe('panel AGY model usage drawer, 15s polling preservation, pop-tip & <286
         total: 99_900,
       },
       {
-        item: { model: 'tiny-tail-model', requests: 1, total_tokens: 12_000, cost: 0.03, cache_hit_rate: 0 },
+        item: { model: '其余 9 款', requests: 42, total_tokens: 4_200_000, cost: 1.35 },
         total: 1000,
       },
     ];
@@ -629,15 +858,17 @@ describe('panel AGY model usage drawer, 15s polling preservation, pop-tip & <286
     for (const { item, total } of worstCases) {
       const rightText = formatModelUsageRightText(item, total);
       const subText = formatModelUsageSubText(item);
-      // Even at conservative 14px estimator (actual panel sub/val font is ~10-11px), stays strictly < 244px & < 282px
       expect(estimateMobileTextWidthPx(rightText)).toBeLessThan(120);
       expect(estimateMobileTextWidthPx(subText)).toBeLessThan(MODEL_USAGE_PANEL_INNER_MAX_PX);
       expect(estimateMobileTextWidthPx(subText)).toBeLessThan(MOBILE_COMPACT_ROW_MAX_PX);
 
-      const tip = buildModelUsagePopTip(item, total, 'all');
-      expect(tip.id).toBe(`ag-mu-all-${item.model}`);
-      expect(tip.title).toContain(item.model);
-      expect(tip.text).toContain('调用');
+      for (const winId of MODEL_USAGE_WINDOW_ORDER) {
+        const tip = buildModelUsagePopTip(item, total, winId);
+        expect(tip.id).toBe(`ag-mu-${winId}-${item.model}`);
+        expect(tip.title).toContain(item.model);
+        expect(tip.title).toContain(formatModelUsageWindowLabel(winId));
+        expect(tip.text).toContain('调用');
+      }
     }
 
     expect(formatCompactCount(4500)).toBe('4.5K');
@@ -645,15 +876,16 @@ describe('panel AGY model usage drawer, 15s polling preservation, pop-tip & <286
     expect(formatCompactUsd(375)).toBe('$375');
     expect(formatCompactUsd(12_500)).toBe('$12.5k');
 
-    // CSS minification & overflow rules
+    // 4. CSS minification & overflow rules
     const minified = minifyCss(PANEL_CSS);
     expect(minified).toContain('.pq-mu-name{font-weight:600;font-size:0.82em;min-width:0;flex:1 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}');
     expect(minified).toContain('.pq-mu-val{flex-shrink:0;white-space:nowrap;');
+    expect(minified).toContain('.pq-mu-seg-btn.is-empty:not(.is-active){opacity:0.62}');
+    expect(minified).toContain('.pq-mu-empty{padding:10px 8px;');
     expect(minified).toContain('.pq-bar-track.is-thin{height:3.5px}');
     expect(minified).toContain('calc(var(--pq-radius) - 4px)');
     expect(minified).toContain('calc(var(--pq-radius) - 5px)');
     expect(minified).toContain('calc(100vw - 16px)');
-    // Verify every calc(...) expression preserves spaces around binary + / - operators
     const calcMatches = minified.match(/calc\((?:[^()]+|\([^()]*\))+\)/g) ?? [];
     expect(calcMatches.length).toBeGreaterThan(0);
     for (const expr of calcMatches) {
@@ -661,17 +893,21 @@ describe('panel AGY model usage drawer, 15s polling preservation, pop-tip & <286
       expect(withoutVars).not.toMatch(/[^\s][+-]|[+-][^\s]/);
     }
 
-    // Bundled panel/main.js contains model usage drawer & pop-tip prefix
+    // 5. Bundled panel/main.js contains 4-window model usage drawer & empty cycle messages
     const bundle = fs.readFileSync(new URL('../panel/main.js', import.meta.url), 'utf8');
     expect(bundle).toContain('pq-mu-row');
     expect(bundle).toContain('pq-mu-seg');
+    expect(bundle).toContain('pq-mu-empty');
     expect(bundle).toContain('ag-mu-');
-    expect(bundle).toContain('模型调用分布');
+    expect(bundle).toContain('model_usage_5h');
+    expect(bundle).toContain('model_usage_7d');
+    expect(bundle).toContain('本轮 5h 周期暂无调用');
+    expect(bundle).toContain('本轮 7d 周期暂无调用');
   });
 });
 
-describe('plugin/tui.tsx [m] model usage ranking, <=60 col guard & AIS used_requests', () => {
-  it('cycles hidden -> 24h -> all -> hidden skipping empty lists, keeps rows <=60 cols and header <=65 cols', async () => {
+describe('plugin/tui.tsx [m] 5-state model usage ranking, <=60 col guard & AIS used_requests', () => {
+  it('cycles hidden -> 5h -> 24h -> 7d -> all -> hidden skipping empty lists, keeps rows <=60 cols and header <=65 cols', async () => {
     mock.module('@opencode/plugin/tui', () => ({
       Plugin: { define: (def: unknown) => def },
     }));
@@ -694,18 +930,63 @@ describe('plugin/tui.tsx [m] model usage ranking, <=60 col guard & AIS used_requ
 
     const tui = await import('../plugin/tui.tsx');
 
-    // Both present: hidden -> 24h -> all -> hidden
-    const agBoth = { online: true, summary: { model_usage_24h: SAMPLE_USAGE_24H, model_usage: SAMPLE_USAGE_ALL } };
-    expect(tui.cycleModelRankView('hidden', agBoth)).toBe('24h');
-    expect(tui.cycleModelRankView('24h', agBoth)).toBe('all');
-    expect(tui.cycleModelRankView('all', agBoth)).toBe('hidden');
+    // All 4 populated: hidden -> 5h -> 24h -> 7d -> all -> hidden
+    const agAll4 = {
+      online: true,
+      summary: {
+        model_usage_5h: SAMPLE_USAGE_5H,
+        model_usage_24h: SAMPLE_USAGE_24H,
+        model_usage_7d: SAMPLE_USAGE_7D,
+        model_usage: SAMPLE_USAGE_ALL,
+      },
+    };
+    expect(tui.cycleModelRankView('hidden', agAll4)).toBe('5h');
+    expect(tui.cycleModelRankView('5h', agAll4)).toBe('24h');
+    expect(tui.cycleModelRankView('24h', agAll4)).toBe('7d');
+    expect(tui.cycleModelRankView('7d', agAll4)).toBe('all');
+    expect(tui.cycleModelRankView('all', agAll4)).toBe('hidden');
 
-    // 24h only: skips empty cumulative
-    const ag24hOnly = { online: true, summary: { model_usage_24h: SAMPLE_USAGE_24H, model_usage: [] } };
-    expect(tui.cycleModelRankView('hidden', ag24hOnly)).toBe('24h');
-    expect(tui.cycleModelRankView('24h', ag24hOnly)).toBe('hidden');
+    // 5h empty (freshly reset): hidden -> 24h -> 7d -> all -> hidden
+    const agNo5h = {
+      online: true,
+      summary: {
+        model_usage_5h: [],
+        model_usage_24h: SAMPLE_USAGE_24H,
+        model_usage_7d: SAMPLE_USAGE_7D,
+        model_usage: SAMPLE_USAGE_ALL,
+      },
+    };
+    expect(tui.cycleModelRankView('hidden', agNo5h)).toBe('24h');
+    expect(tui.cycleModelRankView('24h', agNo5h)).toBe('7d');
+    expect(tui.cycleModelRankView('7d', agNo5h)).toBe('all');
+    expect(tui.cycleModelRankView('all', agNo5h)).toBe('hidden');
+    expect(tui.resolveModelRankView('5h', agNo5h)).toBe('24h');
 
-    // Cumulative only: skips empty 24h
+    // Only 5h & 7d populated: hidden -> 5h -> 7d -> hidden
+    const agCyclesOnly = {
+      online: true,
+      summary: {
+        model_usage_5h: SAMPLE_USAGE_5H,
+        model_usage_7d: SAMPLE_USAGE_7D,
+      },
+    };
+    expect(tui.cycleModelRankView('hidden', agCyclesOnly)).toBe('5h');
+    expect(tui.cycleModelRankView('5h', agCyclesOnly)).toBe('7d');
+    expect(tui.cycleModelRankView('7d', agCyclesOnly)).toBe('hidden');
+
+    // Legacy v1.4.0 board (24h & all only): hidden -> 24h -> all -> hidden
+    const agLegacyV140 = {
+      online: true,
+      summary: {
+        model_usage_24h: SAMPLE_USAGE_24H,
+        model_usage: SAMPLE_USAGE_ALL,
+      },
+    };
+    expect(tui.cycleModelRankView('hidden', agLegacyV140)).toBe('24h');
+    expect(tui.cycleModelRankView('24h', agLegacyV140)).toBe('all');
+    expect(tui.cycleModelRankView('all', agLegacyV140)).toBe('hidden');
+
+    // Cumulative only: skips empty 5h/24h/7d
     const agAllOnly = { online: true, summary: { model_usage_24h: [], model_usage: SAMPLE_USAGE_ALL } };
     expect(tui.cycleModelRankView('hidden', agAllOnly)).toBe('all');
     expect(tui.cycleModelRankView('all', agAllOnly)).toBe('hidden');
@@ -714,12 +995,20 @@ describe('plugin/tui.tsx [m] model usage ranking, <=60 col guard & AIS used_requ
     // Legacy / empty: stays hidden
     const agLegacy = { online: true, summary: { active_accounts: 1 } };
     expect(tui.cycleModelRankView('hidden', agLegacy)).toBe('hidden');
-    expect(tui.resolveModelRankView('24h', agLegacy)).toBe('hidden');
+    expect(tui.resolveModelRankView('5h', agLegacy)).toBe('hidden');
 
-    // Row width strictly <= 60 display columns even for extreme model names and huge metrics
+    // Header formatting & <= 60 display cols across all 4 modes
+    const header5h = tui.formatModelUsageHeader('5h', SAMPLE_USAGE_5H);
     const header24h = tui.formatModelUsageHeader('24h', SAMPLE_USAGE_24H);
-    expect(header24h).toContain('近24h');
-    expect(displayCols(header24h)).toBeLessThanOrEqual(60);
+    const header7d = tui.formatModelUsageHeader('7d', SAMPLE_USAGE_7D);
+    const headerAll = tui.formatModelUsageHeader('all', SAMPLE_USAGE_ALL);
+    expect(header5h).toContain('模型调用 · 本轮 5h (Top 3');
+    expect(header24h).toContain('模型调用 · 近 24h (Top 5/7');
+    expect(header7d).toContain('模型调用 · 本轮 7d (Top 5/6');
+    expect(headerAll).toContain('模型调用 · 累计 (Top 5/8');
+    for (const h of [header5h, header24h, header7d, headerAll]) {
+      expect(displayCols(h)).toBeLessThanOrEqual(60);
+    }
 
     const totalAll = SAMPLE_USAGE_ALL.reduce((acc, m) => acc + m.requests, 0);
     for (let i = 0; i < Math.min(5, SAMPLE_USAGE_ALL.length); i += 1) {
@@ -747,8 +1036,10 @@ describe('plugin/tui.tsx [m] model usage ranking, <=60 col guard & AIS used_requ
         active_accounts: 1,
         weighted_cache_hit_rate: 89.8,
         weighted_cache_hit_rate_24h: 93.2,
-        model_usage: SAMPLE_USAGE_ALL,
+        model_usage_5h: SAMPLE_USAGE_5H,
         model_usage_24h: SAMPLE_USAGE_24H,
+        model_usage_7d: SAMPLE_USAGE_7D,
+        model_usage: SAMPLE_USAGE_ALL,
       },
       accounts: [{ id: 'a1', code_name: 'A1', cache_hit_rate: 89.8, cache_hit_rate_24h: 93.2, cache_saved_cost: 20_100, windows: [] }],
     });
@@ -769,7 +1060,6 @@ describe('plugin/tui.tsx [m] model usage ranking, <=60 col guard & AIS used_requ
       effective_percent: 86.8,
     });
     expect(usedTextRem).toBe('用145 剩955次/120M');
-    // Worst-case TUI AIS row display cols with 28-col ID padding + used_requests stays <= 76 cols (fits 80-col terminal)
     const worstAisRowCols = 2 + 28 + 1 + 10 + 6 + 8 + 1 + displayCols(usedTextRem);
     expect(worstAisRowCols).toBeLessThanOrEqual(76);
 
@@ -809,7 +1099,7 @@ describe('plugin/tui.tsx [m] model usage ranking, <=60 col guard & AIS used_requ
   });
 });
 
-describe('plugin/index.js pool_quota model_usage, used_requests & legacy fallback', () => {
+describe('plugin/index.js pool_quota 4-window model_usage, used_requests & legacy fallback', () => {
   const callPoolQuota = async (snap: BoardSnapshot, input: Record<string, unknown>) => {
     const server = http.createServer((req, res) => {
       if (req.url?.startsWith('/api/snapshot')) {
@@ -841,10 +1131,12 @@ describe('plugin/index.js pool_quota model_usage, used_requests & legacy fallbac
     }
   };
 
-  it('keeps all 7 card bindings intact and includes model_usage_24h, model_usage & aistudio used_requests by default', async () => {
+  it('keeps all 7 card bindings intact and includes model_usage_5h/24h/7d/all & aistudio used_requests by default', async () => {
     const snap = makeSnapshot({
-      modelUsage: SAMPLE_USAGE_ALL,
+      modelUsage5h: SAMPLE_USAGE_5H,
       modelUsage24h: SAMPLE_USAGE_24H,
+      modelUsage7d: SAMPLE_USAGE_7D,
+      modelUsage: SAMPLE_USAGE_ALL,
       aisUsedRequests: 145,
     });
     const out = await callPoolQuota(snap, { scope: 'all' });
@@ -854,18 +1146,30 @@ describe('plugin/index.js pool_quota model_usage, used_requests & legacy fallbac
     }
 
     const ag = out.antigravity as {
+      model_usage_5h?: Array<Record<string, unknown>>;
       model_usage_24h?: Array<Record<string, unknown>>;
+      model_usage_7d?: Array<Record<string, unknown>>;
       model_usage?: Array<Record<string, unknown>>;
     };
+    expect(ag.model_usage_5h).toHaveLength(3);
     expect(ag.model_usage_24h).toHaveLength(7);
+    expect(ag.model_usage_7d).toHaveLength(6);
     expect(ag.model_usage).toHaveLength(8);
-    expect(ag.model_usage_24h![0]).toEqual({
+    expect(ag.model_usage_5h![0]).toEqual({
       model: 'claude-opus-4-6-thinking',
-      requests: 450,
-      total_tokens: 115_000_000,
-      cost: 37.5,
-      cache_hit_rate: 95.1,
-      cache_saved_cost: 120.4,
+      requests: 88,
+      total_tokens: 24_000_000,
+      cost: 7.8,
+      cache_hit_rate: 96.2,
+      cache_saved_cost: 26.4,
+    });
+    expect(ag.model_usage_7d![0]).toEqual({
+      model: 'claude-opus-4-6-thinking',
+      requests: 1800,
+      total_tokens: 460_000_000,
+      cost: 150,
+      cache_hit_rate: 94.6,
+      cache_saved_cost: 482.5,
     });
 
     const ais = out.aistudio as {
@@ -877,22 +1181,37 @@ describe('plugin/index.js pool_quota model_usage, used_requests & legacy fallbac
     expect(ais.models![1]!.used_requests).toBe(0);
   });
 
-  it('respects include_models: false and smoothly omits model_usage on legacy boards', async () => {
+  it('respects include_models: false, omits absent/empty windows, and degrades cleanly on legacy boards', async () => {
     const snap = makeSnapshot({
-      modelUsage: SAMPLE_USAGE_ALL,
+      modelUsage5h: SAMPLE_USAGE_5H,
       modelUsage24h: SAMPLE_USAGE_24H,
+      modelUsage7d: SAMPLE_USAGE_7D,
+      modelUsage: SAMPLE_USAGE_ALL,
     });
     const noModelsOut = await callPoolQuota(snap, { scope: 'all', include_models: false });
     const agNo = noModelsOut.antigravity as Record<string, unknown>;
     const aisNo = noModelsOut.aistudio as Record<string, unknown>;
-    expect('model_usage_24h' in agNo).toBe(false);
-    expect('model_usage' in agNo).toBe(false);
+    for (const key of ['model_usage_5h', 'model_usage_24h', 'model_usage_7d', 'model_usage']) {
+      expect(key in agNo).toBe(false);
+    }
     expect('models' in aisNo).toBe(false);
 
-    // Legacy board without model_usage / model_usage_24h
+    // Partial presence: 5h empty/omitted, 7d present -> only non-empty present fields included
+    const partialOut = await callPoolQuota(
+      makeSnapshot({ modelUsage5h: [], modelUsage7d: SAMPLE_USAGE_7D }),
+      { scope: 'antigravity', include_models: true },
+    );
+    const agPartial = partialOut.antigravity as Record<string, unknown>;
+    expect('model_usage_5h' in agPartial).toBe(false);
+    expect('model_usage_24h' in agPartial).toBe(false);
+    expect('model_usage_7d' in agPartial).toBe(true);
+    expect('model_usage' in agPartial).toBe(false);
+
+    // Legacy board without any model_usage fields
     const legacyOut = await callPoolQuota(makeSnapshot(), { scope: 'all', include_models: true });
     const agLegacy = legacyOut.antigravity as Record<string, unknown>;
-    expect('model_usage_24h' in agLegacy).toBe(false);
-    expect('model_usage' in agLegacy).toBe(false);
+    for (const key of ['model_usage_5h', 'model_usage_24h', 'model_usage_7d', 'model_usage']) {
+      expect(key in agLegacy).toBe(false);
+    }
   });
 });

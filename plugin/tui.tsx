@@ -63,7 +63,10 @@ type AgModelUsage = {
   cache_saved_cost?: number;
 };
 
-export type ModelRankView = "hidden" | "24h" | "all";
+export type ModelRankView = "hidden" | "5h" | "24h" | "7d" | "all";
+export type ActiveModelRankView = Exclude<ModelRankView, "hidden">;
+
+const MODEL_RANK_ORDER: readonly ActiveModelRankView[] = ["5h", "24h", "7d", "all"];
 
 type Snapshot = {
   generated_at_ms?: number;
@@ -77,7 +80,9 @@ type Snapshot = {
       weighted_cache_hit_rate_24h?: number | null;
       total_cache_saved_cost?: number;
       model_usage?: AgModelUsage[];
+      model_usage_5h?: AgModelUsage[];
       model_usage_24h?: AgModelUsage[];
+      model_usage_7d?: AgModelUsage[];
     };
     accounts?: Array<{
       id: string;
@@ -365,9 +370,15 @@ function padStartCols(text: string, targetCols: number): string {
 
 export function getValidModelUsageList(
   ag: Snapshot["antigravity"] | undefined,
-  mode: "24h" | "all",
+  mode: ActiveModelRankView,
 ): AgModelUsage[] {
-  const raw = mode === "24h" ? ag?.summary?.model_usage_24h : ag?.summary?.model_usage;
+  const raw = mode === "5h"
+    ? ag?.summary?.model_usage_5h
+    : mode === "24h"
+      ? ag?.summary?.model_usage_24h
+      : mode === "7d"
+        ? ag?.summary?.model_usage_7d
+        : ag?.summary?.model_usage;
   if (!Array.isArray(raw) || raw.length === 0) return [];
   const out: AgModelUsage[] = [];
   for (const item of raw) {
@@ -391,33 +402,42 @@ export function resolveModelRankView(
   ag?: Snapshot["antigravity"],
 ): ModelRankView {
   if (requested === "hidden") return "hidden";
-  const has24h = getValidModelUsageList(ag, "24h").length > 0;
-  const hasAll = getValidModelUsageList(ag, "all").length > 0;
-  if (requested === "24h") return has24h ? "24h" : (hasAll ? "all" : "hidden");
-  return hasAll ? "all" : (has24h ? "24h" : "hidden");
+  if (getValidModelUsageList(ag, requested).length > 0) return requested;
+  return MODEL_RANK_ORDER.find((mode) => getValidModelUsageList(ag, mode).length > 0) ?? "hidden";
 }
 
 export function cycleModelRankView(
   current: ModelRankView,
   ag?: Snapshot["antigravity"],
 ): ModelRankView {
-  const has24h = getValidModelUsageList(ag, "24h").length > 0;
-  const hasAll = getValidModelUsageList(ag, "all").length > 0;
-  if (!has24h && !hasAll) return "hidden";
-  if (current === "hidden") return has24h ? "24h" : "all";
-  if (current === "24h") return hasAll ? "all" : "hidden";
+  const available = MODEL_RANK_ORDER.filter((mode) => getValidModelUsageList(ag, mode).length > 0);
+  if (available.length === 0) return "hidden";
+  if (current === "hidden") return available[0]!;
+  const curIdx = MODEL_RANK_ORDER.indexOf(current);
+  for (let i = curIdx + 1; i < MODEL_RANK_ORDER.length; i += 1) {
+    const next = MODEL_RANK_ORDER[i]!;
+    if (getValidModelUsageList(ag, next).length > 0) return next;
+  }
   return "hidden";
 }
 
+const MODEL_RANK_HEADER_LABELS: Record<ActiveModelRankView, string> = {
+  "5h": "本轮 5h",
+  "24h": "近 24h",
+  "7d": "本轮 7d",
+  all: "累计",
+};
+
 export function formatModelUsageHeader(
-  mode: "24h" | "all",
+  mode: ActiveModelRankView,
   list: AgModelUsage[],
 ): string {
   const totalReqs = list.reduce((acc, item) => acc + item.requests, 0);
   const shown = Math.min(5, list.length);
-  const countPart = list.length > shown ? `${shown}/${list.length}款` : `${shown}`;
-  const label = mode === "24h" ? "近24h" : "累计";
-  return `模型调用 Top ${countPart} (${label} · 共${fmtCount(totalReqs)}次)`;
+  const topPart = list.length > shown ? `Top ${shown}/${list.length}` : `Top ${shown}`;
+  const label = MODEL_RANK_HEADER_LABELS[mode];
+  const header = `模型调用 · ${label} (${topPart} · 共${fmtCount(totalReqs)}次)`;
+  return displayCols(header) <= 60 ? header : truncateCols(header, 60);
 }
 
 export function formatModelUsageRow(

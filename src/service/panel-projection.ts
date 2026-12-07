@@ -82,6 +82,10 @@ const projectAccountHistory = (
   return undefined;
 };
 
+export const PANEL_MODEL_USAGE_MAX_ITEMS = 12;
+
+const roundModelUsageUsd = (value: number): number => Math.round(value * 10_000) / 10_000;
+
 const projectModelUsageList = (
   list: AntigravityModelUsage[] | undefined,
 ): PanelModelUsage[] | undefined => {
@@ -104,7 +108,32 @@ const projectModelUsageList = (
       ...(isPositiveFinite(item.cache_saved_cost) ? { cache_saved_cost: item.cache_saved_cost } : {}),
     });
   }
-  return out.length > 0 ? out : undefined;
+  if (out.length === 0) return undefined;
+  if (out.length <= PANEL_MODEL_USAGE_MAX_ITEMS) return out;
+
+  const head = out.slice(0, PANEL_MODEL_USAGE_MAX_ITEMS - 1);
+  const tail = out.slice(PANEL_MODEL_USAGE_MAX_ITEMS - 1);
+  let tailRequests = 0;
+  let tailTokens = 0;
+  let tailCost = 0;
+  let tailSavedCost = 0;
+  for (const item of tail) {
+    tailRequests += item.requests;
+    tailTokens += item.total_tokens;
+    tailCost += item.cost;
+    if (isPositiveFinite(item.cache_saved_cost)) {
+      tailSavedCost += item.cache_saved_cost;
+    }
+  }
+  const roundedSavedCost = roundModelUsageUsd(tailSavedCost);
+  head.push({
+    model: `其余 ${tail.length} 款`,
+    requests: tailRequests,
+    total_tokens: tailTokens,
+    cost: roundModelUsageUsd(tailCost),
+    ...(roundedSavedCost > 0 ? { cache_saved_cost: roundedSavedCost } : {}),
+  });
+  return head;
 };
 
 const sortRecordKeys = (input: Record<string, number> | undefined): Record<string, number> | undefined => {
@@ -189,8 +218,10 @@ export const projectPanelSnapshot = (
     }
     : {};
 
-  const projectedModelUsage = projectModelUsageList(ag?.summary?.model_usage);
+  const projectedModelUsage5h = projectModelUsageList(ag?.summary?.model_usage_5h);
   const projectedModelUsage24h = projectModelUsageList(ag?.summary?.model_usage_24h);
+  const projectedModelUsage7d = projectModelUsageList(ag?.summary?.model_usage_7d);
+  const projectedModelUsage = projectModelUsageList(ag?.summary?.model_usage);
 
   const projectedAis: PanelAIStudioPool = cfg.showAis
     ? {
@@ -240,8 +271,10 @@ export const projectPanelSnapshot = (
         active_accounts: ag?.summary?.active_accounts ?? projectedAccounts.length,
         ...(sortedTiers ? { tier_counts: sortedTiers } : {}),
         ...multiSummaryCache,
-        ...(projectedModelUsage ? { model_usage: projectedModelUsage } : {}),
+        ...(projectedModelUsage5h ? { model_usage_5h: projectedModelUsage5h } : {}),
         ...(projectedModelUsage24h ? { model_usage_24h: projectedModelUsage24h } : {}),
+        ...(projectedModelUsage7d ? { model_usage_7d: projectedModelUsage7d } : {}),
+        ...(projectedModelUsage ? { model_usage: projectedModelUsage } : {}),
       },
       accounts: projectedAccounts,
     },

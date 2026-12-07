@@ -393,7 +393,9 @@ function summarizeSnapshot(snap, cfg, options = {}) {
     const cacheHitRate = isMulti ? (summaryCacheRate ?? primaryCacheRate) : (primaryCacheRate ?? summaryCacheRate);
     const cacheHitRate24h = isMulti ? (summaryCacheRate24h ?? primaryCacheRate24h) : (primaryCacheRate24h ?? summaryCacheRate24h);
     const cacheSavedCost = isMulti ? (summarySavedCost ?? primarySavedCost) : (primarySavedCost ?? summarySavedCost);
+    const modelUsage5h = includeModels ? projectToolModelUsage(ag.summary?.model_usage_5h) : null;
     const modelUsage24h = includeModels ? projectToolModelUsage(ag.summary?.model_usage_24h) : null;
+    const modelUsage7d = includeModels ? projectToolModelUsage(ag.summary?.model_usage_7d) : null;
     const modelUsage = includeModels ? projectToolModelUsage(ag.summary?.model_usage) : null;
 
     payload.antigravity = {
@@ -403,7 +405,9 @@ function summarizeSnapshot(snap, cfg, options = {}) {
       ...(cacheHitRate !== null ? { cache_hit_rate_percent: clampPct(cacheHitRate) } : {}),
       ...(cacheHitRate24h !== null ? { cache_hit_rate_24h_percent: clampPct(cacheHitRate24h) } : {}),
       ...(cacheSavedCost !== null ? { cache_saved_cost_usd: cacheSavedCost } : {}),
+      ...(modelUsage5h ? { model_usage_5h: modelUsage5h } : {}),
       ...(modelUsage24h ? { model_usage_24h: modelUsage24h } : {}),
+      ...(modelUsage7d ? { model_usage_7d: modelUsage7d } : {}),
       ...(modelUsage ? { model_usage: modelUsage } : {}),
       windows: agWindows.map((w) => {
         const rem = clampPct(w.remaining_percent);
@@ -521,7 +525,7 @@ export default {
             },
             include_models: {
               type: "boolean",
-              description: "Include Antigravity per-model usage distribution (24h & cumulative, when provided by the board) and all configured AIStudio Playground models in the JSON payload (default: true).",
+              description: "Include Antigravity per-model usage distribution (5h cycle, 24h, 7d cycle & cumulative, when provided by the board) and all configured AIStudio Playground models in the JSON payload (default: true).",
             },
             refresh: {
               type: "boolean",

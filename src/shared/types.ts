@@ -133,7 +133,9 @@ export interface AntigravityPool {
     total_cache_saved_cost?: number;
     window_averages: AntigravityWindowAverage[];
     model_usage?: AntigravityModelUsage[];
+    model_usage_5h?: AntigravityModelUsage[];
     model_usage_24h?: AntigravityModelUsage[];
+    model_usage_7d?: AntigravityModelUsage[];
   };
   accounts: AntigravityAccount[];
 }
@@ -288,19 +290,23 @@ export interface PanelModelUsage {
   cache_saved_cost?: number;
 }
 
+export interface PanelAntigravitySummary {
+  active_accounts: number;
+  tier_counts?: Record<string, number>;
+  weighted_cache_hit_rate?: number | null;
+  weighted_cache_hit_rate_24h?: number | null;
+  total_cache_saved_cost?: number;
+  model_usage_5h?: PanelModelUsage[];
+  model_usage_24h?: PanelModelUsage[];
+  model_usage_7d?: PanelModelUsage[];
+  model_usage?: PanelModelUsage[];
+}
+
 export interface PanelAntigravityPool {
   online: boolean;
   status: string;
   status_message?: string;
-  summary: {
-    active_accounts: number;
-    tier_counts?: Record<string, number>;
-    weighted_cache_hit_rate?: number | null;
-    weighted_cache_hit_rate_24h?: number | null;
-    total_cache_saved_cost?: number;
-    model_usage?: PanelModelUsage[];
-    model_usage_24h?: PanelModelUsage[];
-  };
+  summary: PanelAntigravitySummary;
   accounts: PanelAntigravityAccount[];
 }
 

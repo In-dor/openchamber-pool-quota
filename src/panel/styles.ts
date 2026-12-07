@@ -1017,6 +1017,7 @@ export const PANEL_CSS = `
 
     .pq-full-toggle {
       width: 100%;
+      min-width: 0;
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -1089,7 +1090,8 @@ export const PANEL_CSS = `
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 6px;
+      gap: 4px 6px;
+      flex-wrap: wrap;
       min-width: 0;
     }
 
@@ -1100,7 +1102,7 @@ export const PANEL_CSS = `
       overflow: hidden;
       text-overflow: ellipsis;
       min-width: 0;
-      flex: 1 1 auto;
+      flex: 1 1 84px;
     }
 
     .pq-mu-seg {
@@ -1111,6 +1113,8 @@ export const PANEL_CSS = `
       background: var(--pq-surface-2);
       border: 1px solid color-mix(in srgb, var(--pq-border) 78%, transparent);
       flex-shrink: 0;
+      margin-left: auto;
+      max-width: 100%;
     }
 
     .pq-mu-seg-btn {
@@ -1118,14 +1122,14 @@ export const PANEL_CSS = `
       background: transparent;
       color: var(--pq-muted);
       font: inherit;
-      font-size: 0.73em;
+      font-size: 0.72em;
       font-weight: 600;
-      padding: 2px 7px;
+      padding: 2px 5.5px;
       border-radius: calc(var(--pq-radius) - 5px);
       cursor: pointer;
       white-space: nowrap;
       line-height: 1.35;
-      transition: background-color 0.14s ease, color 0.14s ease;
+      transition: background-color 0.14s ease, color 0.14s ease, opacity 0.14s ease;
     }
 
     .pq-mu-seg-btn.is-active {
@@ -1134,9 +1138,23 @@ export const PANEL_CSS = `
       box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
     }
 
+    .pq-mu-seg-btn.is-empty:not(.is-active) {
+      opacity: 0.62;
+    }
+
     .pq-mu-seg-btn:disabled {
       opacity: 0.42;
       cursor: default;
+    }
+
+    .pq-mu-empty {
+      padding: 10px 8px;
+      border-radius: calc(var(--pq-radius) - 3px);
+      background: var(--pq-surface-2);
+      border: 1px dashed color-mix(in srgb, var(--pq-border) 78%, transparent);
+      color: var(--pq-muted);
+      font-size: 0.78em;
+      text-align: center;
     }
 
     .pq-mu-list {

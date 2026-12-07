@@ -602,6 +602,8 @@ var projectAccountHistory = (h) => {
   }
   return;
 };
+var PANEL_MODEL_USAGE_MAX_ITEMS = 12;
+var roundModelUsageUsd = (value) => Math.round(value * 1e4) / 1e4;
 var projectModelUsageList = (list) => {
   if (!Array.isArray(list) || list.length === 0)
     return;
@@ -626,7 +628,33 @@ var projectModelUsageList = (list) => {
       ...isPositiveFinite(item.cache_saved_cost) ? { cache_saved_cost: item.cache_saved_cost } : {}
     });
   }
-  return out.length > 0 ? out : undefined;
+  if (out.length === 0)
+    return;
+  if (out.length <= PANEL_MODEL_USAGE_MAX_ITEMS)
+    return out;
+  const head = out.slice(0, PANEL_MODEL_USAGE_MAX_ITEMS - 1);
+  const tail = out.slice(PANEL_MODEL_USAGE_MAX_ITEMS - 1);
+  let tailRequests = 0;
+  let tailTokens = 0;
+  let tailCost = 0;
+  let tailSavedCost = 0;
+  for (const item of tail) {
+    tailRequests += item.requests;
+    tailTokens += item.total_tokens;
+    tailCost += item.cost;
+    if (isPositiveFinite(item.cache_saved_cost)) {
+      tailSavedCost += item.cache_saved_cost;
+    }
+  }
+  const roundedSavedCost = roundModelUsageUsd(tailSavedCost);
+  head.push({
+    model: `其余 ${tail.length} 款`,
+    requests: tailRequests,
+    total_tokens: tailTokens,
+    cost: roundModelUsageUsd(tailCost),
+    ...roundedSavedCost > 0 ? { cache_saved_cost: roundedSavedCost } : {}
+  });
+  return head;
 };
 var sortRecordKeys = (input) => {
   if (!input || typeof input !== "object")
@@ -683,8 +711,10 @@ var projectPanelSnapshot = (snap, cfg) => {
     ...isFiniteNumber(ag?.summary?.weighted_cache_hit_rate_24h) ? { weighted_cache_hit_rate_24h: ag.summary.weighted_cache_hit_rate_24h } : {},
     ...isPositiveFinite(ag?.summary?.total_cache_saved_cost) ? { total_cache_saved_cost: ag.summary.total_cache_saved_cost } : {}
   } : {};
-  const projectedModelUsage = projectModelUsageList(ag?.summary?.model_usage);
+  const projectedModelUsage5h = projectModelUsageList(ag?.summary?.model_usage_5h);
   const projectedModelUsage24h = projectModelUsageList(ag?.summary?.model_usage_24h);
+  const projectedModelUsage7d = projectModelUsageList(ag?.summary?.model_usage_7d);
+  const projectedModelUsage = projectModelUsageList(ag?.summary?.model_usage);
   const projectedAis = cfg.showAis ? {
     online: Boolean(ais?.online),
     status: ais?.status || "unknown",
@@ -730,8 +760,10 @@ var projectPanelSnapshot = (snap, cfg) => {
         active_accounts: ag?.summary?.active_accounts ?? projectedAccounts.length,
         ...sortedTiers ? { tier_counts: sortedTiers } : {},
         ...multiSummaryCache,
-        ...projectedModelUsage ? { model_usage: projectedModelUsage } : {},
-        ...projectedModelUsage24h ? { model_usage_24h: projectedModelUsage24h } : {}
+        ...projectedModelUsage5h ? { model_usage_5h: projectedModelUsage5h } : {},
+        ...projectedModelUsage24h ? { model_usage_24h: projectedModelUsage24h } : {},
+        ...projectedModelUsage7d ? { model_usage_7d: projectedModelUsage7d } : {},
+        ...projectedModelUsage ? { model_usage: projectedModelUsage } : {}
       },
       accounts: projectedAccounts
     },

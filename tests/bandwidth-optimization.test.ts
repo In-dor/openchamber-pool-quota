@@ -19,6 +19,7 @@ import {
 } from '../src/service/client.ts';
 import { createServiceHandler } from '../src/service/handler.ts';
 import {
+  PANEL_MODEL_USAGE_MAX_ITEMS,
   computeHistoryRev,
   computeSnapshotRev,
   projectPanelHistory,
@@ -153,6 +154,28 @@ const buildHeavyRawSnapshot = (nowMs = 1_764_100_000_000): BoardSnapshot & Recor
         window_averages: [
           { key: 'gemini_5h', label: 'Gemini 5h', avg_remaining_percent: 82, account_count: 2 },
         ],
+        model_usage_5h: [
+          {
+            model: 'claude-opus-4-6-thinking',
+            requests: 120,
+            success_calls: 119,
+            failure_calls: 1,
+            total_tokens: 32_000_000,
+            cost: 10.4,
+            cache_hit_rate: 95.8,
+            cache_saved_cost: 35.2,
+          },
+          {
+            model: 'gemini-3.1-pro-preview',
+            requests: 48,
+            success_calls: 48,
+            failure_calls: 0,
+            total_tokens: 11_000_000,
+            cost: 2.9,
+            cache_hit_rate: 85.4,
+            cache_saved_cost: 0,
+          },
+        ],
         model_usage_24h: [
           {
             model: 'claude-opus-4-6-thinking',
@@ -182,6 +205,38 @@ const buildHeavyRawSnapshot = (nowMs = 1_764_100_000_000): BoardSnapshot & Recor
             total_tokens: 18_500_000,
             cost: 4.8,
             cache_hit_rate: null,
+          },
+        ],
+        model_usage_7d: [
+          {
+            model: 'claude-opus-4-6-thinking',
+            requests: 1800,
+            success_calls: 1792,
+            failure_calls: 8,
+            total_tokens: 460_000_000,
+            cost: 150.0,
+            cache_hit_rate: 94.8,
+            cache_saved_cost: 490.2,
+          },
+          {
+            model: 'gemini-3.1-pro-preview',
+            requests: 840,
+            success_calls: 836,
+            failure_calls: 4,
+            total_tokens: 192_000_000,
+            cost: 48.8,
+            cache_hit_rate: 85.9,
+            cache_saved_cost: 124.0,
+          },
+          {
+            model: 'claude-sonnet-4-5',
+            requests: 320,
+            success_calls: 318,
+            failure_calls: 2,
+            total_tokens: 74_000_000,
+            cost: 19.2,
+            cache_hit_rate: 79.1,
+            cache_saved_cost: 38.0,
           },
         ],
         model_usage: [
@@ -464,15 +519,22 @@ describe('whitelist DTO projection (projectPanelSnapshot & projectPanelHistory)'
     expect(projectedOn.antigravity.summary.weighted_cache_hit_rate).toBe(88.4);
     expect(projectedOn.antigravity.summary.weighted_cache_hit_rate_24h).toBe(91.6);
     expect(projectedOn.antigravity.summary.total_cache_saved_cost).toBe(24_500.75);
+    expect(projectedOn.antigravity.summary.model_usage_5h).toHaveLength(2);
     expect(projectedOn.antigravity.summary.model_usage_24h).toHaveLength(3);
+    expect(projectedOn.antigravity.summary.model_usage_7d).toHaveLength(3);
     expect(projectedOn.antigravity.summary.model_usage).toHaveLength(3);
+    expect('success_calls' in projectedOn.antigravity.summary.model_usage_5h![0]!).toBe(false);
+    expect('failure_calls' in projectedOn.antigravity.summary.model_usage_5h![0]!).toBe(false);
     expect('success_calls' in projectedOn.antigravity.summary.model_usage_24h![0]!).toBe(false);
     expect('failure_calls' in projectedOn.antigravity.summary.model_usage_24h![0]!).toBe(false);
+    expect('success_calls' in projectedOn.antigravity.summary.model_usage_7d![0]!).toBe(false);
     expect(projectedOn.antigravity.summary.model_usage_24h![0]!.cache_saved_cost).toBe(120.4);
     expect('cache_saved_cost' in projectedOn.antigravity.summary.model_usage_24h![1]!).toBe(false);
     expect('cache_hit_rate' in projectedOn.antigravity.summary.model_usage_24h![2]!).toBe(false);
     expect('model_usage' in acct1).toBe(false);
+    expect('model_usage_5h' in acct1).toBe(false);
     expect('model_usage_24h' in acct1).toBe(false);
+    expect('model_usage_7d' in acct1).toBe(false);
 
     const g5 = acct1.windows.find((w) => w.key === 'gemini_5h')!;
     expect(g5.has_current_usage).toBe(true);
@@ -518,6 +580,69 @@ describe('whitelist DTO projection (projectPanelSnapshot & projectPanelHistory)'
     expect(projectedOff.aistudio.online).toBe(true);
     expect(projectedOffBytes).toBeLessThan(projectedOnBytes);
     expect(1 - projectedOffBytes / rawBytes).toBeGreaterThan(0.9);
+  });
+
+  it('guards >80% (showAis=true) and >90% (showAis=false) bandwidth reduction under heavy 4-window model_usage loads via tail aggregation', () => {
+    const buildModels = (count: number, scale: number) => Array.from({ length: count }, (_, i) => ({
+      model: i < 5
+        ? ['claude-opus-4-6-thinking', 'gemini-3.1-pro-preview', 'claude-sonnet-4-5', 'gemini-2.5-pro', 'gemini-3-flash-preview'][i]!
+        : `model-tail-${String(i + 1).padStart(2, '0')}`,
+      requests: Math.max(1, Math.round((500 - i * 18) * scale)),
+      success_calls: Math.max(1, Math.round((498 - i * 18) * scale)),
+      failure_calls: i === 0 ? 2 : 0,
+      total_tokens: Math.max(50_000, Math.round((12_000_000 - i * 420_000) * scale)),
+      cost: Math.round(Math.max(0.05, (38 - i * 1.3) * scale) * 100) / 100,
+      cache_hit_rate: i % 4 === 3 ? null : Math.round((95 - i * 2) * 10) / 10,
+      cache_saved_cost: i % 3 === 2 ? 0 : Math.round(Math.max(0.1, (90 - i * 3.5) * scale) * 100) / 100,
+    }));
+
+    // 1. Realistic heavy 4-window load (4 / 8 / 10 / 14 models): showAis=false stays < 7 KB & > 90% reduction
+    const realisticRaw = buildHeavyRawSnapshot();
+    realisticRaw.antigravity.summary.model_usage_5h = buildModels(4, 0.2);
+    realisticRaw.antigravity.summary.model_usage_24h = buildModels(8, 1);
+    realisticRaw.antigravity.summary.model_usage_7d = buildModels(10, 3);
+    realisticRaw.antigravity.summary.model_usage = buildModels(14, 10);
+
+    const realisticRawBytes = Buffer.byteLength(JSON.stringify(realisticRaw), 'utf8');
+    const realisticOn = projectPanelSnapshot(realisticRaw, { showAis: true });
+    const realisticOff = projectPanelSnapshot(realisticRaw, { showAis: false });
+    const realisticOnBytes = Buffer.byteLength(JSON.stringify(realisticOn), 'utf8');
+    const realisticOffBytes = Buffer.byteLength(JSON.stringify(realisticOff), 'utf8');
+
+    expect(1 - realisticOnBytes / realisticRawBytes).toBeGreaterThan(0.8);
+    expect(1 - realisticOffBytes / realisticRawBytes).toBeGreaterThan(0.9);
+    expect(realisticOffBytes).toBeLessThan(7_200);
+    expect(realisticOff.antigravity.summary.model_usage_5h).toHaveLength(4);
+    expect(realisticOff.antigravity.summary.model_usage_24h).toHaveLength(8);
+    expect(realisticOff.antigravity.summary.model_usage_7d).toHaveLength(10);
+    expect(realisticOff.antigravity.summary.model_usage).toHaveLength(PANEL_MODEL_USAGE_MAX_ITEMS);
+    expect(realisticOff.antigravity.summary.model_usage![PANEL_MODEL_USAGE_MAX_ITEMS - 1]!.model).toBe('其余 3 款');
+
+    // 2. Extreme full-load stress (20 models in all 4 windows = 80 raw entries): capped to 12 per window with exact totals
+    const stressRaw = buildHeavyRawSnapshot();
+    stressRaw.antigravity.summary.model_usage_5h = buildModels(20, 0.2);
+    stressRaw.antigravity.summary.model_usage_24h = buildModels(20, 1);
+    stressRaw.antigravity.summary.model_usage_7d = buildModels(20, 3);
+    stressRaw.antigravity.summary.model_usage = buildModels(20, 10);
+
+    const stressRawBytes = Buffer.byteLength(JSON.stringify(stressRaw), 'utf8');
+    const stressOn = projectPanelSnapshot(stressRaw, { showAis: true });
+    const stressOff = projectPanelSnapshot(stressRaw, { showAis: false });
+    const stressOnBytes = Buffer.byteLength(JSON.stringify(stressOn), 'utf8');
+    const stressOffBytes = Buffer.byteLength(JSON.stringify(stressOff), 'utf8');
+
+    expect(1 - stressOnBytes / stressRawBytes).toBeGreaterThan(0.8);
+    expect(1 - stressOffBytes / stressRawBytes).toBeGreaterThan(0.9);
+
+    for (const key of ['model_usage_5h', 'model_usage_24h', 'model_usage_7d', 'model_usage'] as const) {
+      const rawList = stressRaw.antigravity.summary[key]!;
+      const projList = stressOff.antigravity.summary[key]!;
+      expect(projList).toHaveLength(PANEL_MODEL_USAGE_MAX_ITEMS);
+      expect(projList[PANEL_MODEL_USAGE_MAX_ITEMS - 1]!.model).toBe('其余 9 款');
+      expect(projList.reduce((acc, m) => acc + m.requests, 0)).toBe(rawList.reduce((acc, m) => acc + m.requests, 0));
+      expect(projList.reduce((acc, m) => acc + m.total_tokens, 0)).toBe(rawList.reduce((acc, m) => acc + m.total_tokens, 0));
+      expect(projList.reduce((acc, m) => acc + m.cost, 0)).toBeCloseTo(rawList.reduce((acc, m) => acc + m.cost, 0), 2);
+    }
   });
 
   it('projects history cleanly: drops unused metadata & redundant resets when cycle_resets exists, keeps resets fallback otherwise', () => {
@@ -1109,12 +1234,12 @@ describe('upstream clients (?view=compact / ?view=tui, If-None-Match -> 304, leg
 });
 
 describe('manifest invariants & lossless panel CSS minification', () => {
-  it('keeps Work Status interval at 15000ms and version at 1.4.0', () => {
+  it('keeps Work Status interval at 15000ms and version at 1.4.1', () => {
     const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
       version: string;
       openchamber: { contributes: { statusSection: { source: { interval: number } } } };
     };
-    expect(pkg.version).toBe('1.4.0');
+    expect(pkg.version).toBe('1.4.1');
     expect(pkg.openchamber.contributes.statusSection.source.interval).toBe(15_000);
   });
 

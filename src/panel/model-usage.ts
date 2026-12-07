@@ -6,10 +6,14 @@ import {
   formatTokens,
   formatUsd,
 } from '../shared/format.ts';
-import type { PanelAntigravityPool, PanelModelUsage } from '../shared/types.ts';
+import type { PanelAntigravitySummary, PanelModelUsage } from '../shared/types.ts';
 import { bindPopTip, type PopTipOptions } from './pop-tip.ts';
 
-export type ModelUsageWindow = '24h' | 'all';
+export type ModelUsageWindow = '5h' | '24h' | '7d' | 'all';
+
+export const MODEL_USAGE_WINDOW_ORDER: readonly ModelUsageWindow[] = ['5h', '24h', '7d', 'all'];
+
+export type ModelUsageWindows = Record<ModelUsageWindow, PanelModelUsage[]>;
 
 export interface AgModelUsageUiState {
   expanded: boolean;
@@ -20,11 +24,42 @@ export interface AgModelUsageUiState {
 export const MODEL_USAGE_TOP_N = 5;
 export const MODEL_USAGE_PANEL_INNER_MAX_PX = 244;
 
+const OTHER_MODELS_BUCKET_RE = /^其余\s+(\d+)\s*款$/;
+
+const WINDOW_DISPLAY_LABEL: Record<ModelUsageWindow, string> = {
+  '5h': '本轮 5h',
+  '24h': '近 24h',
+  '7d': '本轮 7d',
+  all: '累计',
+};
+
+const WINDOW_SHORT_TAG: Record<ModelUsageWindow, string> = {
+  '5h': '5h',
+  '24h': '24h',
+  '7d': '7d',
+  all: '累计',
+};
+
+const WINDOW_EMPTY_TEXT: Record<ModelUsageWindow, string> = {
+  '5h': '本轮 5h 周期暂无调用',
+  '24h': '近 24h 暂无调用',
+  '7d': '本轮 7d 周期暂无调用',
+  all: '暂无累计调用记录',
+};
+
 export const createAgModelUsageUiState = (): AgModelUsageUiState => ({
   expanded: false,
   selectedWindow: null,
-  tailExpanded: { '24h': false, all: false },
+  tailExpanded: { '5h': false, '24h': false, '7d': false, all: false },
 });
+
+export const formatModelUsageWindowLabel = (win: ModelUsageWindow): string => (
+  WINDOW_DISPLAY_LABEL[win]
+);
+
+export const formatModelUsageEmptyText = (win: ModelUsageWindow): string => (
+  WINDOW_EMPTY_TEXT[win]
+);
 
 export const normalizeModelUsageList = (
   list: PanelModelUsage[] | undefined,
@@ -58,38 +93,70 @@ export const normalizeModelUsageList = (
   return out;
 };
 
+export const extractModelUsageWindows = (
+  summary: PanelAntigravitySummary | undefined,
+): ModelUsageWindows => ({
+  '5h': normalizeModelUsageList(summary?.model_usage_5h),
+  '24h': normalizeModelUsageList(summary?.model_usage_24h),
+  '7d': normalizeModelUsageList(summary?.model_usage_7d),
+  all: normalizeModelUsageList(summary?.model_usage),
+});
+
 export const sumModelUsageRequests = (list: PanelModelUsage[]): number => (
   list.reduce((acc, item) => acc + item.requests, 0)
 );
 
+export const countModelUsageModels = (list: PanelModelUsage[]): number => (
+  list.reduce((acc, item) => {
+    const match = OTHER_MODELS_BUCKET_RE.exec(item.model);
+    if (match) {
+      const n = Number(match[1]);
+      if (Number.isFinite(n) && n > 0) return acc + n;
+    }
+    return acc + 1;
+  }, 0)
+);
+
 export const resolveModelUsageWindow = (
   preferred: ModelUsageWindow | null,
-  list24h: PanelModelUsage[],
-  listAll: PanelModelUsage[],
+  windows: ModelUsageWindows,
 ): ModelUsageWindow | null => {
-  const has24h = list24h.length > 0;
-  const hasAll = listAll.length > 0;
-  if (!has24h && !hasAll) return null;
-  if (preferred === '24h' && has24h) return '24h';
-  if (preferred === 'all' && hasAll) return 'all';
-  return has24h ? '24h' : 'all';
+  const firstNonEmpty = MODEL_USAGE_WINDOW_ORDER.find((win) => windows[win].length > 0) ?? null;
+  if (!firstNonEmpty) return null;
+  if (preferred && MODEL_USAGE_WINDOW_ORDER.includes(preferred)) {
+    return preferred;
+  }
+  return firstNonEmpty;
 };
 
-export const formatModelUsageToggleLabel = (
-  list24h: PanelModelUsage[],
-  listAll: PanelModelUsage[],
-): string => {
-  const has24h = list24h.length > 0;
-  const hasAll = listAll.length > 0;
-  const total24h = sumModelUsageRequests(list24h);
-  const totalAll = sumModelUsageRequests(listAll);
-  if (has24h && hasAll) {
-    return `模型调用分布 · 24h ${formatCompactCount(total24h)} / 累计 ${formatCompactCount(totalAll)}`;
+export const formatModelUsageToggleLabel = (windows: ModelUsageWindows): string => {
+  const pairText = (win: ModelUsageWindow): string => (
+    `${WINDOW_SHORT_TAG[win]} ${formatCompactCount(sumModelUsageRequests(windows[win]))}`
+  );
+  const has5h = windows['5h'].length > 0;
+  const has24h = windows['24h'].length > 0;
+  const has7d = windows['7d'].length > 0;
+  const hasAll = windows.all.length > 0;
+
+  const shortWin: ModelUsageWindow | null = has5h ? '5h' : (has24h ? '24h' : null);
+  const longWin: ModelUsageWindow | null = has7d ? '7d' : (hasAll ? 'all' : null);
+
+  if (shortWin && longWin) {
+    return `模型调用分布 · ${pairText(shortWin)} / ${pairText(longWin)}`;
   }
-  if (has24h) {
-    return `模型调用分布 · 24h ${formatCompactCount(total24h)}`;
+  if (shortWin) {
+    if (has5h && has24h) {
+      return `模型调用分布 · ${pairText('5h')} / ${pairText('24h')}`;
+    }
+    return `模型调用分布 · ${pairText(shortWin)}`;
   }
-  return `模型调用分布 · 累计 ${formatCompactCount(totalAll)}`;
+  if (longWin) {
+    if (has7d && hasAll) {
+      return `模型调用分布 · ${pairText('7d')} / ${pairText('all')}`;
+    }
+    return `模型调用分布 · ${pairText(longWin)}`;
+  }
+  return '模型调用分布';
 };
 
 export const formatModelUsageShare = (requests: number, totalRequests: number): string => {
@@ -145,7 +212,7 @@ export const buildModelUsagePopTip = (
   }
   return {
     id: `ag-mu-${win}-${item.model}`,
-    title: `${item.model}（${win === '24h' ? '近 24h' : '累计'}）`,
+    title: `${item.model}（${formatModelUsageWindowLabel(win)}）`,
     text: parts.join(' · '),
   };
 };
@@ -177,13 +244,12 @@ const replaceNodeChildren = (parent: HTMLElement, ...children: HTMLElement[]): v
 };
 
 export const renderAgModelUsageDrawer = (
-  summary: PanelAntigravityPool['summary'] | undefined,
+  summary: PanelAntigravitySummary | undefined,
   state: AgModelUsageUiState,
   options: RenderAgModelUsageOptions = {},
 ): HTMLElement | null => {
-  const list24h = normalizeModelUsageList(summary?.model_usage_24h);
-  const listAll = normalizeModelUsageList(summary?.model_usage);
-  const initialWin = resolveModelUsageWindow(state.selectedWindow, list24h, listAll);
+  const windows = extractModelUsageWindows(summary);
+  const initialWin = resolveModelUsageWindow(state.selectedWindow, windows);
   if (!initialWin) return null;
 
   const doc = options.doc ?? document;
@@ -207,7 +273,7 @@ export const renderAgModelUsageDrawer = (
   dot.style.background = 'var(--pq-series-claude)';
   left.appendChild(dot);
 
-  const labelSpan = mk('span', 'pq-full-toggle-text pq-num', formatModelUsageToggleLabel(list24h, listAll));
+  const labelSpan = mk('span', 'pq-full-toggle-text pq-num', formatModelUsageToggleLabel(windows));
   left.appendChild(labelSpan);
 
   const chevron = mk('span', `pq-chevron${state.expanded ? ' is-open' : ''}`, '▾');
@@ -219,43 +285,54 @@ export const renderAgModelUsageDrawer = (
   body.hidden = !state.expanded;
 
   const renderBodyContent = (): void => {
-    const activeWin = resolveModelUsageWindow(state.selectedWindow, list24h, listAll);
+    const activeWin = resolveModelUsageWindow(state.selectedWindow, windows);
     if (!activeWin) {
       replaceNodeChildren(body);
       return;
     }
 
-    const activeList = activeWin === '24h' ? list24h : listAll;
+    const activeList = windows[activeWin];
     const totalRequests = sumModelUsageRequests(activeList);
+    const totalModels = countModelUsageModels(activeList);
 
     const bar = mk('div', 'pq-mu-bar');
-    const metaText = `${activeWin === '24h' ? '近 24h' : '累计'} · ${activeList.length} 款 · ${formatCompactCount(totalRequests)}次`;
+    const metaText = activeList.length > 0
+      ? `${formatModelUsageWindowLabel(activeWin)} · ${totalModels} 款 · ${formatCompactCount(totalRequests)}次`
+      : `${formatModelUsageWindowLabel(activeWin)} · 0次`;
     bar.appendChild(mk('span', 'pq-mu-meta pq-mono', metaText));
 
     const seg = mk('div', 'pq-mu-seg');
     seg.setAttribute('role', 'group');
     seg.setAttribute('aria-label', '统计时间窗口');
 
-    const winDefs: Array<{ id: ModelUsageWindow; label: string; enabled: boolean }> = [
-      { id: '24h', label: '24h', enabled: list24h.length > 0 },
-      { id: 'all', label: '累计', enabled: listAll.length > 0 },
-    ];
-    for (const def of winDefs) {
-      const btn = mk('button', `pq-mu-seg-btn${activeWin === def.id ? ' is-active' : ''}`, def.label);
+    for (const winId of MODEL_USAGE_WINDOW_ORDER) {
+      const isActive = activeWin === winId;
+      const isEmpty = windows[winId].length === 0;
+      const btn = mk(
+        'button',
+        `pq-mu-seg-btn${isActive ? ' is-active' : ''}${isEmpty ? ' is-empty' : ''}`,
+        WINDOW_SHORT_TAG[winId],
+      );
       btn.type = 'button';
-      btn.disabled = !def.enabled;
-      btn.dataset.pqMuWin = def.id;
-      btn.setAttribute('aria-pressed', String(activeWin === def.id));
+      btn.disabled = false;
+      btn.dataset.pqMuWin = winId;
+      btn.setAttribute('aria-pressed', String(isActive));
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
-        if (!def.enabled || activeWin === def.id) return;
-        state.selectedWindow = def.id;
+        if (activeWin === winId) return;
+        state.selectedWindow = winId;
         options.onHideTip?.();
         renderBodyContent();
       });
       seg.appendChild(btn);
     }
     bar.appendChild(seg);
+
+    if (activeList.length === 0) {
+      const emptyBox = mk('div', 'pq-mu-empty', formatModelUsageEmptyText(activeWin));
+      replaceNodeChildren(body, bar, emptyBox);
+      return;
+    }
 
     const listEl = mk('div', 'pq-mu-list');
     const isTailOpen = state.tailExpanded[activeWin];
@@ -286,12 +363,13 @@ export const renderAgModelUsageDrawer = (
 
     const children: HTMLElement[] = [bar, listEl];
 
-    const hiddenCount = activeList.length - MODEL_USAGE_TOP_N;
-    if (hiddenCount > 0) {
+    const hiddenItems = activeList.slice(MODEL_USAGE_TOP_N);
+    if (hiddenItems.length > 0) {
+      const hiddenModelCount = countModelUsageModels(hiddenItems);
       const moreBtn = mk(
         'button',
         'pq-mu-more-btn pq-num',
-        isTailOpen ? `收起其余 ${hiddenCount} 款 ▴` : `展开其余 ${hiddenCount} 款 ▾`,
+        isTailOpen ? `收起其余 ${hiddenModelCount} 款 ▴` : `展开其余 ${hiddenModelCount} 款 ▾`,
       );
       moreBtn.type = 'button';
       moreBtn.setAttribute('aria-expanded', String(isTailOpen));
